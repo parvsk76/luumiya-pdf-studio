@@ -348,7 +348,7 @@ const tools = {
     return [dropzone({ accept: 'application/pdf,.pdf', label: 'Choose your own PDF', onFiles: async ([f]) => { src = await openPdf(f); info.textContent = `${f.name}: ${src.doc.numPages} pages`; } }), info,
       h('div', { className: 'row' }, field('Watermark text', input('wm', 'text', 'DRAFT', { maxLength: 60 })), field('Colour', select('color', [['#c1121f', 'Red'], ['#444444', 'Grey'], ['#1d4ed8', 'Blue']])),
         field('Position', select('pos', [['diag', 'Diagonal, centre'], ['tile', 'Repeated'], ['top', 'Top'], ['bottom', 'Bottom']]))),
-      field('Opacity', input('op', 'range', '0.22', { min: 0.05, max: 0.8, step: 0.01 })),
+      field('Opacity', Object.assign(input('op', 'range', '0.22', { min: 0.05, max: 0.8, step: 0.01 }), { value: '0.22' })),
       action('Add watermark', async () => {
         if (!src) fail('Choose a PDF first.');
         const text = val('wm').trim(); if (!text) fail('Type the watermark text.');
@@ -520,6 +520,57 @@ const tools = {
       }
       offer(await pdf.save(), val('num').replace(/[^\w-]+/g, '-') + '.pdf');
     })];
+  },
+  'page-numbers'() {
+    let src; const info = h('p');
+    return [dropzone({ accept: 'application/pdf,.pdf', label: 'Choose a PDF', onFiles: async ([f]) => { src = await openPdf(f); info.textContent = `${f.name}: ${src.doc.numPages} pages`; } }), info,
+      h('div', { className: 'row' },
+        field('Position', select('pos', [['bc', 'Bottom centre'], ['br', 'Bottom right'], ['bl', 'Bottom left'], ['tc', 'Top centre']])),
+        field('Style', select('fmt', [['n', '1, 2, 3'], ['of', 'Page 1 of N'], ['dash', '– 1 –']])),
+        field('Start at', input('start', 'number', '1', { min: 0, max: 9999 })),
+        field('Font size', input('fs', 'number', '10', { min: 6, max: 24 }))),
+      action('Add page numbers', async () => {
+        if (!src) fail('Choose a PDF first.');
+        const { StandardFonts, rgb } = window.PDFLib;
+        const pdf = await PDFDocument.load(src.bytes);
+        const font = await pdf.embedFont(StandardFonts.Helvetica);
+        const pages = pdf.getPages(), total = pages.length;
+        const start = Math.max(0, parseInt(val('start'), 10) || 0);
+        const size = Math.min(24, Math.max(6, parseFloat(val('fs')) || 10));
+        const pos = val('pos'), fmt = val('fmt');
+        pages.forEach((page, i) => {
+          const n = i + start;
+          const label = fmt === 'of' ? `Page ${n} of ${total - 1 + start}` : fmt === 'dash' ? `– ${n} –` : String(n);
+          const { width, height } = page.getSize();
+          const tw = font.widthOfTextAtSize(label, size), margin = 28;
+          const x = pos === 'bl' ? margin : pos === 'br' ? width - margin - tw : (width - tw) / 2;
+          const y = pos === 'tc' ? height - margin - size : margin;
+          page.drawText(label, { x, y, size, font, color: rgb(0.3, 0.12, 0.2) });
+        });
+        offer(await pdf.save(), 'numbered.pdf');
+      })];
+  },
+
+  'compress-image'() {
+    let file; const info = h('p');
+    return [dropzone({ accept: 'image/jpeg,image/png,image/webp', label: 'Choose a JPG, PNG or WebP image', onFiles: async ([f]) => { if (!f.type.startsWith('image/')) fail('Choose an image file.'); file = f; info.textContent = `${f.name} · ${size(f.size)}`; } }), info,
+      h('div', { className: 'row' },
+        field('Longest side', select('max', [['1600', '1600 px'], ['1200', '1200 px'], ['800', '800 px'], ['0', 'Original size']])),
+        field('Format', select('fmt', [['image/jpeg', 'JPEG (smallest)'], ['image/webp', 'WebP']]))),
+      field('Quality', Object.assign(input('q', 'range', '0.8', { min: 0.3, max: 0.95, step: 0.05 }), { value: '0.8' })),
+      action('Compress image', async () => {
+        if (!file) fail('Choose an image first.');
+        const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+        const max = +val('max'), long = Math.max(bmp.width, bmp.height);
+        const k = max && long > max ? max / long : 1;
+        const c = h('canvas', { width: Math.round(bmp.width * k), height: Math.round(bmp.height * k) }), x = c.getContext('2d');
+        x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(bmp, 0, 0, c.width, c.height);
+        bmp.close();
+        const type = val('fmt');
+        const blob = await toBlob(c, type, +val('q'));
+        if (blob.size >= file.size && k === 1) say(`Already small: ${size(file.size)} before, ${size(blob.size)} after. Try a lower quality.`);
+        offer(blob, stem(file) + '-compressed.' + (type === 'image/webp' ? 'webp' : 'jpg'), type);
+      })];
   },
 };
 
