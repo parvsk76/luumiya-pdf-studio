@@ -46,7 +46,15 @@ for g in guides:
     if not 800 <= words <= 1200:
         errors.append(f"{g.name}: {words} words (need 800-1200)")
 
-for need in ("sitemap.xml", "robots.txt", "search-index.js", "_headers", "privacy-policy.html", "terms.html", "contact.html", "about.html", "disclaimer.html"):
+for slug, low, high in (("about", 800, 1200), ("terms", 800, 1200), ("privacy-policy", 800, 1200), ("disclaimer", 800, 1200), ("contact", 350, 700)):
+    raw = (ROOT / "src/content/pages" / (slug + ".html")).read_text(encoding="utf-8")
+    body = re.sub(r"<!--.*?-->", "", raw, flags=re.S)
+    body = re.sub(r"<[^>]+>", " ", body)
+    words = len(re.findall(r"[A-Za-z0-9][A-Za-z0-9’'.-]*", body))
+    if not low <= words <= high:
+        errors.append(f"pages/{slug}.html: {words} words (need {low}-{high})")
+
+for need in ("updates.json", "sitemap.xml", "robots.txt", "search-index.js", "_headers", "privacy-policy.html", "terms.html", "contact.html", "about.html", "disclaimer.html"):
     if not (DIST / need).exists():
         errors.append(f"missing {need}")
 

@@ -12,6 +12,15 @@ CFG = json.loads((ROOT / "site.json").read_text(encoding="utf-8"))
 BASE = CFG["url"].rstrip("/")
 ADS = bool(CFG["adsense_client"])
 esc = lambda s: html.escape(str(s), quote=True)
+PDF_ICON = ('<svg class="ico" viewBox="0 0 48 48" aria-hidden="true" focusable="false">'
+            '<path class="pg" d="M12 4h18l10 10v28a2 2 0 0 1-2 2H12a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z" fill="#fff" stroke="#e11d74" stroke-width="2.5"/>'
+            '<path d="M30 4v10h10" fill="#ffd0e4" stroke="#e11d74" stroke-width="2.5" stroke-linejoin="round"/>'
+            '<rect x="10" y="24" width="28" height="12" rx="3" fill="#e11d74"/>'
+            '<text x="24" y="33.5" text-anchor="middle" font-size="8" font-weight="700" fill="#fff" font-family="Arial">PDF</text></svg>')
+BELL = ('<button type="button" class="bell" id="bell" aria-label="What\'s new"><span aria-hidden="true">🔔</span>'
+        '<i class="dot" hidden></i></button>')
+CONSENT_DEFAULT = ("<script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments)}"
+                   "gtag('consent','default',{ad_storage:'denied',ad_user_data:'denied',ad_personalization:'denied',analytics_storage:'denied'});</script>")
 
 def inline(s):
     s = esc(s)
@@ -41,7 +50,7 @@ for f in sorted((SRC / "content/guides").glob("*.md")):
     GUIDES[f.stem] = {**meta, "slug": f.stem, "body": body}
 
 NAV = [("/#tools", "Tools"), ("/blog", "Guides"), ("/about", "About"), ("/account", "My account")]
-FOOT = [("/about", "About"), ("/contact", "Contact"), ("/privacy-policy", "Privacy Policy"), ("/terms", "Terms"), ("/disclaimer", "Disclaimer"), ("/blog", "Guides")]
+FOOT = [("/about", "About"), ("/contact", "Contact"), ("/privacy-policy", "Privacy Policy"), ("/terms", "Terms"), ("/disclaimer", "Disclaimer"), ("/blog", "Guides"), ("#cookie-settings", "Cookie settings")]
 
 def ad():
     """Ad slot: only on content areas, always well below tools and forms. Empty until AdSense is configured."""
@@ -63,6 +72,8 @@ def page(path, title, desc, body, *, scripts=(), schema=(), index=True, ads=Fals
         head.append('<meta name="robots" content="noindex,nofollow">')
     if CFG["google_site_verification"]:
         head.append(f'<meta name="google-site-verification" content="{esc(CFG["google_site_verification"])}">')
+    if ADS:
+        head.append(CONSENT_DEFAULT)
     if ADS and ads:
         head.append(f'<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client={esc(CFG["adsense_client"])}" crossorigin="anonymous"></script>')
     for s in schema:
@@ -78,12 +89,12 @@ def page(path, title, desc, body, *, scripts=(), schema=(), index=True, ads=Fals
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
-<header><div class="wrap"><a class="logo" href="/"><span>Luumiya</span></a><nav aria-label="Main">{"".join(f'<a href="{h}">{t}</a>' for h, t in NAV)}</nav></div></header>
+<header><div class="wrap"><a class="logo" href="/">{PDF_ICON}<span>Luumiya</span></a><nav aria-label="Main">{"".join(f'<a href="{h}">{t}</a>' for h, t in NAV)}</nav>{BELL}</div></header>
 <main id="main" class="wrap">
 {body}
 </main>
 <footer><div class="wrap"><p>{"".join(f'<a href="{h}">{t}</a>' for h, t in FOOT)}</p><p>{"".join(f'<a href="/{t["slug"]}">{t["name"]}</a>' for t in TOOLS)}</p><p>© {CFG["updated"][:4]} {esc(CFG["name"])} · Managed by {esc(CFG["owner"])} · Your files are processed on your device.</p></div></footer>
-{"".join(scripts)}
+{"".join(scripts)}<script src="/js/consent.js" defer></script><script src="/js/updates.js" defer></script>
 </body>
 </html>
 """
@@ -94,7 +105,7 @@ def page(path, title, desc, body, *, scripts=(), schema=(), index=True, ads=Fals
         PAGES.append({"url": path, "title": title, "desc": desc, "kind": kind})
 
 def tool_cards(exclude=None):
-    return '<ul class="grid">' + "".join(f'<li><a href="/{t["slug"]}"><b>{t["name"]}</b><small>{t["card"]}</small></a></li>' for t in TOOLS if t["slug"] != exclude) + "</ul>"
+    return '<ul class="grid">' + "".join(f'<li><a href="/{t["slug"]}">{PDF_ICON}<b>{t["name"]}</b><small>{t["card"]}</small></a></li>' for t in TOOLS if t["slug"] != exclude) + "</ul>"
 
 def guide_cards(slugs):
     return '<ul class="grid">' + "".join(f'<li><a href="/blog/{s}"><b>{esc(GUIDES[s]["title"])}</b><small>{esc(GUIDES[s]["desc"])}</small></a></li>' for s in slugs) + "</ul>"
@@ -117,9 +128,10 @@ def build():
 <label class="hp" aria-hidden="true">Leave empty<input type="text" name="website" tabindex="-1" autocomplete="off"></label>
 <button class="btn">Submit review</button><p id="review-msg" role="status"></p><p><small>Reviews are moderated and shown publicly. No links or private details.</small></p></form></details></section>"""
 
-    home = f"""<h1>Free PDF tools that keep your files with you</h1>
+    home = f"""<section class="hero"><span class="eyebrow"><span class="pulse"></span>Runs on your device · Nothing uploaded</span>
+<h1>Free PDF tools that keep your files with you</h1>
 <p class="lead">Merge, split, compress, redact, sign and convert documents right in your browser. Your files are not uploaded.</p>
-<ul class="badges"><li>No upload</li><li>No sign-up needed</li><li>No watermark added</li><li>Works on mobile and desktop</li></ul>
+<ul class="badges"><li>No upload</li><li>No sign-up needed</li><li>No watermark added</li><li>Works on mobile and desktop</li></ul></section>
 <h2 id="tools">Choose a tool</h2>{tool_cards()}
 <h2>How your privacy is protected</h2>
 <div class="narrow"><p>Ordinary online converters send your document to their server. Here the page downloads the tool to <em>your</em> device and does the work there. That suits marksheets, ID copies, bank statements and contracts.</p>
@@ -211,7 +223,8 @@ def build():
     h = h.replace("</body>", '<script src="/search-index.js" defer></script><script src="/js/search.js" defer></script>\n</body>')
     home_file.write_text(h, encoding="utf-8")
 
-    (DIST / "favicon.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#14213d"/><path d="M20 14h9v28h17v8H20z" fill="#ffd166"/></svg>')
+    (DIST / "updates.json").write_text(json.dumps(CFG.get("updates", []), ensure_ascii=False), encoding="utf-8")
+    (DIST / "favicon.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#e11d74"/><path d="M20 14h9v28h17v8H20z" fill="#ffffff"/></svg>')
 
     headers = ["/*", "  X-Content-Type-Options: nosniff", "  Referrer-Policy: strict-origin-when-cross-origin", "  X-Frame-Options: DENY",
                "  Permissions-Policy: camera=(), microphone=(), geolocation=()"]
