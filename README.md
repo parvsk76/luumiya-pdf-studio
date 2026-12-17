@@ -1,0 +1,62 @@
+# Luumiya – private PDF tools (luumiya.com)
+
+Static site. All file processing happens in the visitor's browser. Python standard library only; no npm install needed to build.
+
+## 1. Git पर डालें
+इस folder के अंदर की सारी files (`.github` और `.gitignore` समेत) repo के root में रखें:
+
+    git init
+    git add .
+    git commit -m "Luumiya PDF tools"
+    git branch -M main
+    git remote add origin https://github.com/<username>/<repo>.git
+    git push -u origin main
+
+## 2. Cloudflare Pages (सबसे आसान तरीका)
+Cloudflare dashboard → Workers & Pages → Create → **Pages** → Connect to Git → अपना repo चुनें।
+
+| Setting | Value |
+|---|---|
+| Production branch | `main` |
+| Framework preset | None |
+| Build command | `python3 build.py && python3 audit.py` |
+| Build output directory | `dist` |
+| Root directory | खाली |
+
+Deploy के बाद: Custom domains → `luumiya.com` जोड़ें। `www` भी जोड़ें तो उसे `luumiya.com` पर redirect करें।
+`finance.luumiya.com` अलग subdomain है; DNS बदलते समय उसका record न हटाएँ।
+
+**एक ही deploy तरीका रखें।** अगर Git connect किया है तो GitHub में Cloudflare secrets न डालें (workflow तब सिर्फ build + audit करेगा)।
+GitHub Actions से deploy करना हो तो Git connect न करें; `luumiya` नाम का Direct Upload Pages project बनाएँ और secrets `CLOUDFLARE_API_TOKEN` (Pages: Edit) व `CLOUDFLARE_ACCOUNT_ID` डालें।
+
+## 3. Login और reviews चालू करें (optional, free tier)
+इसके बिना सारे PDF tools चलते हैं; reviews section अपने-आप छिप जाता है।
+
+1. Storage & Databases → D1 → database बनाएँ (`luumiya`)।
+2. उसके Console में `schema.sql` का पूरा text चलाएँ।
+3. Pages project → Settings → Bindings → D1 database, variable name **`DB`**।
+4. Settings → Variables and Secrets → Secret **`ADMIN_TOKEN`** (कम से कम 30 random characters)।
+5. दोबारा deploy करें।
+
+Reviews approve करने के लिए `https://luumiya.com/admin` खोलें और token डालें।
+
+## 4. AdSense और Search Console (`site.json`)
+- `google_site_verification`: Search Console का meta code। फिर `https://luumiya.com/sitemap.xml` submit करें।
+- `adsense_client` (`ca-pub-…`) और `adsense_slot`: approval के बाद भरें। इससे ad code, `ads.txt` और ad slot बनते हैं।
+- AdSense में Privacy & messaging से consent message चालू करें (EEA/UK visitors के लिए ज़रूरी)।
+- Ads चालू होने पर strict Content-Security-Policy हट जाती है, क्योंकि AdSense कई domains से load होता है। Auto ads बंद रखें, वरना Google buttons के पास भी ad डाल सकता है।
+
+## 5. Edit और local test
+    python3 build.py && python3 audit.py
+    node tests/server.mjs        # http://localhost:8788  (Node 22+)
+    node tests/e2e.cjs           # दूसरे terminal में; Playwright चाहिए
+
+- नया guide: `src/content/guides/` में `.md` (800–1200 words; audit 10–12 guides ही मानता है)।
+- Tool page text: `src/content/tools.py`। Policy pages: `src/content/pages/`।
+- कुछ बदलें तो `site.json` में `updated` date भी बदलें।
+
+## ध्यान रखें
+- Contact और Privacy pages पर `site.json` वाला email और address **public** दिखेगा।
+- Policy pages सामान्य drafts हैं, कानूनी सलाह नहीं; publish करने से पहले पढ़ लें।
+- Accounts में email verification और password reset नहीं है।
+- `src/static/vendor/` में pdf-lib, pdf.js 4.10 और JSZip अपने licences के साथ हैं।
