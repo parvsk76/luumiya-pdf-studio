@@ -70,4 +70,18 @@ TOOLS = [
   limits=["This is a layout and calculation helper, not accounting or e-invoicing software. It does not create IRN or QR codes.", "You are responsible for correct GST rates and mandatory invoice fields.", "The PDF is image-based, so its text is not selectable."],
   faq=[("Is this a GST-compliant tax invoice?", "Compliance depends on what you enter and on rules that apply to your business. Confirm with a tax professional."), ("Can I reuse my business details?", "Use Save these settings to keep them in this browser.")],
   guides=["invoice-vs-quotation-vs-proforma", "how-to-watermark-pdf"]),
+dict(slug="page-numbers", id="page-numbers", name="Add Page Numbers", card="Number every page, or start at any number you choose.",
+  title="Add Page Numbers to PDF Online Free – No Upload", desc="Add page numbers to a PDF in your browser. Choose position, style and starting number. Nothing is uploaded.",
+  h1="Add page numbers to a PDF", intro="Numbered pages make long reports, contracts and application packs easier to discuss and reference. The numbers are added on your own device.",
+  steps=["Choose your PDF.", "Pick a position, a numbering style and the number to start from.", "Press Add page numbers, then open the file and check the first and last pages."],
+  limits=["Existing footers or page numbers are not removed, so the new numbers may overlap them.", "Numbers are placed a fixed distance from the page edge; very unusual page sizes may need a different position.", "Password-protected PDFs must be unlocked first."],
+  faq=[("Can I skip the cover page?", "Yes. Set the start number to 0 and the cover becomes page 0, or split the cover off and number the rest separately."), ("Will this change my text?", "No. Numbers are added as a new layer on each page; the rest of the document is untouched.")],
+  guides=["how-to-split-and-extract-pdf-pages", "how-to-merge-pdf-files"]),
+ dict(slug="compress-image", id="compress-image", name="Compress Image", card="Shrink JPG, PNG or WebP photos for portals and email.",
+  title="Compress Image Online Free – Reduce JPG, PNG and WebP Size", desc="Reduce photo file size for forms and portals, right in your browser. Set a size, quality and format. Nothing is uploaded.",
+  h1="Compress a photo without uploading it", intro="Photos, signatures and scans often need to be smaller before they can go into an online form or an email. Resize and recompress them here, on your own device.",
+  steps=["Choose a JPG, PNG or WebP image.", "Pick the longest side and the output format.", "Adjust the quality, press Compress image, then check the result before you download it."],
+  limits=["Lower quality gives smaller files but softer detail, especially in text.", "Transparent areas become white, because JPEG cannot keep transparency.", "A photo that is already small may not shrink much; the tool tells you when that happens."],
+  faq=[("Will the photo look different?", "At the default quality it normally looks almost the same. Lower the quality only if a portal insists on a smaller size."), ("Does it meet passport or government photo rules?", "It can reduce size and set dimensions, but check the official specification for background colour, face position and exact pixel size before you submit.")],
+  guides=["image-to-pdf-guide", "reduce-pdf-size-without-losing-quality"])
 ]
