@@ -1,38 +1,32 @@
-<!--title: About Luumiya – Private, Free PDF Tools-->
-<!--desc: Who runs Luumiya, why its PDF tools work inside your browser, how the site is funded and how to reach the owner.-->
+<!--title: About Luumiya – Private Free PDF Tools-->
+<!--desc: Who runs Luumiya, why every PDF tool works inside your browser, how guides are written and checked, and how the site is funded.-->
 <h1>About Luumiya</h1>
-<p class="lead">Luumiya is a small collection of free, private PDF and document tools. The site is managed by <strong>{owner}</strong> from Hansi, Haryana, India, and it is built around one simple idea: your documents should stay with you.</p>
-
-<h2>Why Luumiya exists</h2>
-<p>Ordinary paperwork often involves handing sensitive files to strangers. A marksheet needs to be shrunk for an online form. A salary slip needs to be joined to a loan application. A contract needs a signature, and an identity document needs a black box over the Aadhaar number before it goes anywhere. Most free online converters solve these tasks by uploading your file to a server you cannot see, store it for an unknown period, and hand it back. Many people use those sites without reading a word of their terms.</p>
-<p>Luumiya was started to offer a different path. Each tool runs in the browser on your own phone or computer. The page downloads the working code once, and then the file is read, changed and saved on your device. The file does not travel to our servers, so there is nothing for us to keep, lose or misuse.</p>
-
-<h2>How the tools work</h2>
-<p>The tools are built with open-source libraries such as pdf-lib, pdf.js and JSZip. These libraries are served from this same website, so the tools do not depend on a third-party file processor. Some tasks, such as strong compression or redaction, convert pages into images. That step is explained on each tool page, because it can make text unselectable and file sizes unpredictable.</p>
+<p class="lead">Luumiya is a collection of free PDF and document tools that do their work inside your own browser, so your files stay with you.</p>
+<p>The site is created and managed by <strong>{owner}</strong> from Hansi, Haryana, India. It started with a simple frustration: to shrink a marksheet for a job portal or join three certificates into one file, most websites ask you to upload the document to their server first. For identity papers, bank statements and contracts, that is a poor trade. Luumiya takes the opposite approach. The page sends the tool to your phone or computer, and the tool processes the file there.</p>
+<h2>What you can do here</h2>
+<p>Luumiya offers tools to merge, split, reorder and rotate PDFs, compress a PDF to a size limit in KB, redact private details, add a signature image, add page numbers, add a text watermark, convert PDF pages to images and back, extract text, resize photos and signatures for application forms, and create invoices and quotations. Every tool has its own page with step-by-step instructions, a list of limits, and answers to common questions.</p>
+<h2>Why browser-only processing matters</h2>
+<p>When a file is uploaded to a stranger's server, you cannot see how long it is kept, who can read it, or whether it is used for something else. When the work happens in your browser, the question disappears, because the file is never sent. You can check this yourself. Open your browser's developer tools, switch to the Network tab, run any tool, and watch: there is no upload of your document.</p>
+<p>This approach has trade-offs, and we state them openly. Speed depends on your device, so a very long scanned file may take a minute on an older phone. Each file is limited to 100 MB. Some jobs, such as strong compression and redaction, turn pages into images, which makes text unsearchable. Each tool page lists such limits under the heading "Good to know".</p>
+<h2>Our principles</h2>
 <ul>
-<li>Merge, split, rotate, watermark, compress, convert and sign tools all run locally.</li>
-<li>Presets and recent activity can be saved in your own browser storage for convenience.</li>
-<li>An optional account syncs only small settings. Documents are never stored on our servers.</li>
+<li><strong>Privacy first.</strong> Documents are processed on your device. We do not read, store or analyse them.</li>
+<li><strong>Honest limits.</strong> We say what a tool cannot do. For example, a signature image is not a legal digital signature, and a free redaction tool is not certified legal software.</li>
+<li><strong>No tricks.</strong> No watermark is added to your files, there is no forced sign-up, and there are no fake countdowns or fake reviews.</li>
+<li><strong>Useful before profitable.</strong> Advertising may be shown to cover costs, but it is kept away from buttons and downloads and is never mixed with the tools.</li>
+<li><strong>Accessible and light.</strong> Pages work on small phones, with keyboards, and on slow connections. Fonts and libraries are served from this site itself.</li>
 </ul>
-
+<h2>How the guides are written</h2>
+<p>The guides in our blog are written to help a real person finish a real task, such as getting a PDF under 200 KB for an exam form or masking an identity number before sharing a copy. Each guide is written for the matching tool, states what the tool cannot do, and avoids promises that depend on someone else's rules. Where rules come from an official body, such as a government portal or a tax authority, we tell you to check the current official notification rather than trusting a summary, including ours.</p>
+<p>Guides are not legal, tax or financial advice. Articles show the date they were last updated. If a rule changes or we find a mistake, we correct the page and update the date. If you find an error, please <a href="/contact">tell us</a>.</p>
+<h2>The technology behind it</h2>
+<p>Luumiya is a static website. Pages are generated by a small build script and delivered from Cloudflare's network. The tools rely on well-known open-source libraries: pdf-lib for creating and editing PDFs, pdf.js (from Mozilla) for reading and drawing pages, and JSZip for packaging several files together. The licences of these libraries are included with the site. The Plus Jakarta Sans typeface is used under the SIL Open Font License. All icons and illustrations on this site were drawn for Luumiya.</p>
+<p>The optional account feature, which syncs saved settings between devices, and the reviews feature use a small database. They never receive your documents.</p>
 <h2>How the site is funded</h2>
-<p>Luumiya is free to use, and it will stay free for the core tools. The site pays its hosting and domain costs through advertising, which will appear only on content areas and never on upload or form controls. Advertising is provided by Google AdSense once the site is approved, and visitors in regions that require consent will be asked before advertising cookies are set. Luumiya does not sell files, personal documents or lists of users, and no tool is locked behind a paywall.</p>
-
-<h2>Editorial approach</h2>
-<p>The guides on this site are written to help people finish everyday document tasks correctly. They explain steps, common mistakes and practical limits, such as file size targets set by online forms or the difference between an electronic signature and a digital signature. Each guide is written in original language and reviewed for accuracy before it is published. Where a rule depends on a specific authority, the guide says so and points readers to the official source.</p>
-
-<h2>Who is behind the site</h2>
-<p>{owner} works in food industry research and development and has spent more than a decade on product testing, documentation and quality records. That background shapes how Luumiya is run: careful records, clear instructions and a strong dislike of unnecessary complexity. The site is maintained by one person, so feedback and bug reports are read personally, though replies can take a few days during busy periods.</p>
-
-<h2>What we are working on</h2>
-<p>The roadmap is practical. The next priorities are better accessibility on small screens, more guides in Hindi and English, and additional free tools that work offline once they have loaded. Every new tool must meet the same rule as the existing ones: it has to work without uploading the user's file. If a feature cannot be built that way, it will not be built.</p>
-
-<h2>Reviews and feedback</h2>
-<p>Visitors can leave a review under any tool. Reviews are read before they appear, and we remove spam, personal details and links. Honest criticism is useful, and a review that says a tool did not work for a particular file is often the most helpful kind for the next visitor.</p>
-
-<h2>Our promises to you</h2>
-<p>Every tool and guide on Luumiya follows a short list of promises. The first is that your file is processed on your device and is not uploaded for the tool to work. The second is that the core tools stay free, without watermarks added to your output and without sign-up walls for ordinary use. The third is that policies are written in clear language, so you can understand what happens to your information before you agree to anything. The fourth is that when something goes wrong, the tool page explains the limit honestly rather than hiding it behind a generic error. If we ever break one of these promises, we will say so on the site and explain what changed.</p>
-
-<h2>Contact</h2>
-<p>You can write to us at <a href="mailto:{email}">{email}</a>. Our postal address is {address}. The full contact details are also available on the <a href="/contact">contact page</a>, and questions about personal data are covered in the <a href="/privacy-policy">privacy policy</a>.</p>
-<p><small>Last updated: {updated}</small></p>
+<p>Luumiya is free to use. It is run as an independent project, and the costs of the domain and hosting may be covered by advertising shown by Google AdSense, once the site is approved for it. We do not sell your files, and we do not sell personal data. Advertising is explained in the <a href="/privacy-policy">privacy policy</a>, and ads are always labelled and kept apart from tool controls. We do not accept payment to review products, and there are no hidden affiliate links in our guides.</p>
+<h2>What we are not</h2>
+<p>Luumiya is an independent project. It is not connected with Adobe, Google, any government body, or any other PDF software company. PDF is a trademark of Adobe Inc. Our tools are utilities, and the result you download is your responsibility: please open it and check it before you rely on it. Read the full <a href="/disclaimer">disclaimer</a> and <a href="/terms">terms of service</a>.</p>
+<h2>What comes next</h2>
+<p>We plan to keep adding free tools that can be done safely on your own device, and to keep the guides current as portals and rules change. Requests that fit the privacy approach are welcome. Features that would require uploading your files, such as server-side conversions, are unlikely to be added.</p>
+<h2>Get in touch</h2>
+<p>Questions, bug reports, corrections and suggestions are welcome. Write to <a href="mailto:{email}">{email}</a> or see the <a href="/contact">contact page</a> for what to include so that we can help quickly. You can also browse our <a href="/blog">guides</a> or go straight to the <a href="/">tools</a>.</p>

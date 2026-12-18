@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Fails the deploy if the built site has broken links, thin guides or missing SEO basics."""
-import json, re, sys
+import html, json, re, sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -39,22 +39,30 @@ for f in pages:
             errors.append(f"{name}: invalid JSON-LD")
 
 guides = list((ROOT / "src/content/guides").glob("*.md"))
-if not 10 <= len(guides) <= 12:
-    errors.append(f"expected 10-12 guides, found {len(guides)}")
+if not 10 <= len(guides) <= 16:
+    errors.append(f"expected 10-16 guides, found {len(guides)}")
 for g in guides:
     words = len(re.findall(r"[A-Za-z0-9][A-Za-z0-9’'.-]*", g.read_text(encoding="utf-8").split("\n---\n", 1)[1]))
     if not 800 <= words <= 1200:
         errors.append(f"{g.name}: {words} words (need 800-1200)")
 
-for slug, low, high in (("about", 800, 1200), ("terms", 800, 1200), ("privacy-policy", 800, 1200), ("disclaimer", 800, 1200), ("contact", 350, 700)):
-    raw = (ROOT / "src/content/pages" / (slug + ".html")).read_text(encoding="utf-8")
-    body = re.sub(r"<!--.*?-->", "", raw, flags=re.S)
-    body = re.sub(r"<[^>]+>", " ", body)
-    words = len(re.findall(r"[A-Za-z0-9][A-Za-z0-9’'.-]*", body))
-    if not low <= words <= high:
-        errors.append(f"pages/{slug}.html: {words} words (need {low}-{high})")
+def words(p):
+    m = re.search(r"<main.*?</main>", p.read_text(encoding="utf-8"), re.S)
+    t = re.sub(r"<script.*?</script>|<style.*?</style>|<nav class=\"toc\".*?</nav>|<[^>]+>", " ", m.group(0), flags=re.S)
+    return len(re.findall(r"[A-Za-z0-9][A-Za-z0-9’'.-]*", html.unescape(t)))
 
-for need in ("updates.json", "sitemap.xml", "robots.txt", "search-index.js", "_headers", "privacy-policy.html", "terms.html", "contact.html", "about.html", "disclaimer.html"):
+for name in ("about", "contact", "privacy-policy", "terms", "disclaimer"):
+    n = words(DIST / f"{name}.html")
+    if not 800 <= n <= 1200:
+        errors.append(f"{name}: {n} words (need 800-1200)")
+for f in DIST.glob("*.html"):
+    if f.stem in ("index", "404", "account", "admin", "sitemap", "blog", "about", "contact", "privacy-policy", "terms", "disclaimer"):
+        continue
+    n = words(f)
+    if n < 420:
+        errors.append(f"{f.name}: tool page has only {n} words (need 420+)")
+
+for need in ("og.png", "icon-512.png", "manifest.webmanifest", "sitemap.html", "fonts/plus-jakarta-sans-latin-wght-normal.woff2", "sitemap.xml", "robots.txt", "search-index.js", "_headers", "privacy-policy.html", "terms.html", "contact.html", "about.html", "disclaimer.html"):
     if not (DIST / need).exists():
         errors.append(f"missing {need}")
 

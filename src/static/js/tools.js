@@ -1,7 +1,7 @@
 /* Luumiya tools: every file is processed in this browser tab. Nothing here sends file data anywhere. */
 const app = document.getElementById('app');
 const tool = app.dataset.tool;
-const { PDFDocument, degrees } = window.PDFLib || {};
+const { PDFDocument, degrees, StandardFonts, rgb } = window.PDFLib || {};
 const MAX_MB = 100;
 
 let pdfjsPromise;
@@ -25,7 +25,7 @@ const h = (tag, props = {}, ...kids) => {
   return e;
 };
 const statusEl = h('p', { className: 'status', role: 'status' });
-const say = (msg, err) => { statusEl.textContent = msg; statusEl.classList.toggle('err', !!err); };
+const say = (msg, err) => { statusEl.textContent = msg; statusEl.classList.toggle('err', !!err); statusEl.classList.toggle('busy', !err && /…$/.test(msg)); };
 const out = h('div');
 const size = n => n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(2) + ' MB';
 const stem = f => f.name.replace(/\.[^.]+$/, '');
@@ -56,9 +56,10 @@ function action(label, fn) {
 }
 const fail = m => { const e = new Error(m); e.userMessage = m; throw e; };
 
+const UP_ICON = '<svg viewBox="0 0 48 48" class="ic"><path d="M13 6h16l8 8v28H13z"/><path d="M29 6v8h8"/><g class="a"><path d="M24 35V22M18.5 27.5 24 22l5.5 5.5"/></g></svg>';
 function dropzone({ accept, multiple, label, onFiles }) {
   const input = h('input', { type: 'file', accept, multiple: !!multiple });
-  const zone = h('label', { className: 'drop' }, h('strong', {}, label), h('span', {}, 'Click or drag files here. They stay on your device.'), input);
+  const zone = h('label', { className: 'drop' }, h('span', { className: 'up', ariaHidden: 'true', innerHTML: UP_ICON }), h('strong', {}, label), h('span', {}, 'Click or drag files here. They stay on your device.'), input);
   const take = async list => {
     const files = [...list];
     if (!files.length) return;
@@ -348,7 +349,7 @@ const tools = {
     return [dropzone({ accept: 'application/pdf,.pdf', label: 'Choose your own PDF', onFiles: async ([f]) => { src = await openPdf(f); info.textContent = `${f.name}: ${src.doc.numPages} pages`; } }), info,
       h('div', { className: 'row' }, field('Watermark text', input('wm', 'text', 'DRAFT', { maxLength: 60 })), field('Colour', select('color', [['#c1121f', 'Red'], ['#444444', 'Grey'], ['#1d4ed8', 'Blue']])),
         field('Position', select('pos', [['diag', 'Diagonal, centre'], ['tile', 'Repeated'], ['top', 'Top'], ['bottom', 'Bottom']]))),
-      field('Opacity', Object.assign(input('op', 'range', '0.22', { min: 0.05, max: 0.8, step: 0.01 }), { value: '0.22' })),
+      field('Opacity', input('op', 'range', '0.22', { min: 0.05, max: 0.8, step: 0.01 })),
       action('Add watermark', async () => {
         if (!src) fail('Choose a PDF first.');
         const text = val('wm').trim(); if (!text) fail('Type the watermark text.');
@@ -521,57 +522,112 @@ const tools = {
       offer(await pdf.save(), val('num').replace(/[^\w-]+/g, '-') + '.pdf');
     })];
   },
-  'page-numbers'() {
+
+  rotate() {
     let src; const info = h('p');
     return [dropzone({ accept: 'application/pdf,.pdf', label: 'Choose a PDF', onFiles: async ([f]) => { src = await openPdf(f); info.textContent = `${f.name}: ${src.doc.numPages} pages`; } }), info,
-      h('div', { className: 'row' },
-        field('Position', select('pos', [['bc', 'Bottom centre'], ['br', 'Bottom right'], ['bl', 'Bottom left'], ['tc', 'Top centre']])),
-        field('Style', select('fmt', [['n', '1, 2, 3'], ['of', 'Page 1 of N'], ['dash', '– 1 –']])),
-        field('Start at', input('start', 'number', '1', { min: 0, max: 9999 })),
-        field('Font size', input('fs', 'number', '10', { min: 6, max: 24 }))),
-      action('Add page numbers', async () => {
+      h('div', { className: 'row' }, field('Rotate by', select('deg', [['90', '90° clockwise'], ['180', '180°'], ['270', '90° anticlockwise']])), field('Pages (blank = all)', input('ranges', 'text'))),
+      action('Rotate PDF', async () => {
         if (!src) fail('Choose a PDF first.');
-        const { StandardFonts, rgb } = window.PDFLib;
+        const only = val('ranges').trim() ? new Set(parseRanges(val('ranges'), src.doc.numPages).flat()) : null;
         const pdf = await PDFDocument.load(src.bytes);
-        const font = await pdf.embedFont(StandardFonts.Helvetica);
-        const pages = pdf.getPages(), total = pages.length;
-        const start = Math.max(0, parseInt(val('start'), 10) || 0);
-        const size = Math.min(24, Math.max(6, parseFloat(val('fs')) || 10));
-        const pos = val('pos'), fmt = val('fmt');
-        pages.forEach((page, i) => {
-          const n = i + start;
-          const label = fmt === 'of' ? `Page ${n} of ${total - 1 + start}` : fmt === 'dash' ? `– ${n} –` : String(n);
-          const { width, height } = page.getSize();
-          const tw = font.widthOfTextAtSize(label, size), margin = 28;
-          const x = pos === 'bl' ? margin : pos === 'br' ? width - margin - tw : (width - tw) / 2;
-          const y = pos === 'tc' ? height - margin - size : margin;
-          page.drawText(label, { x, y, size, font, color: rgb(0.3, 0.12, 0.2) });
-        });
-        offer(await pdf.save(), 'numbered.pdf');
+        pdf.getPages().forEach((p, i) => { if (!only || only.has(i)) p.setRotation(degrees((p.getRotation().angle + +val('deg')) % 360)); });
+        offer(await pdf.save(), stem(src.file) + '-rotated.pdf');
       })];
   },
 
-  'compress-image'() {
-    let file; const info = h('p');
-    return [dropzone({ accept: 'image/jpeg,image/png,image/webp', label: 'Choose a JPG, PNG or WebP image', onFiles: async ([f]) => { if (!f.type.startsWith('image/')) fail('Choose an image file.'); file = f; info.textContent = `${f.name} · ${size(f.size)}`; } }), info,
+  pagenumbers() {
+    let src; const info = h('p');
+    return [dropzone({ accept: 'application/pdf,.pdf', label: 'Choose a PDF', onFiles: async ([f]) => { src = await openPdf(f); info.textContent = `${f.name}: ${src.doc.numPages} pages`; } }), info,
       h('div', { className: 'row' },
-        field('Longest side', select('max', [['1600', '1600 px'], ['1200', '1200 px'], ['800', '800 px'], ['0', 'Original size']])),
-        field('Format', select('fmt', [['image/jpeg', 'JPEG (smallest)'], ['image/webp', 'WebP']]))),
-      field('Quality', Object.assign(input('q', 'range', '0.8', { min: 0.3, max: 0.95, step: 0.05 }), { value: '0.8' })),
-      action('Compress image', async () => {
-        if (!file) fail('Choose an image first.');
-        const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
-        const max = +val('max'), long = Math.max(bmp.width, bmp.height);
-        const k = max && long > max ? max / long : 1;
-        const c = h('canvas', { width: Math.round(bmp.width * k), height: Math.round(bmp.height * k) }), x = c.getContext('2d');
-        x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(bmp, 0, 0, c.width, c.height);
-        bmp.close();
-        const type = val('fmt');
-        const blob = await toBlob(c, type, +val('q'));
-        if (blob.size >= file.size && k === 1) say(`Already small: ${size(file.size)} before, ${size(blob.size)} after. Try a lower quality.`);
-        offer(blob, stem(file) + '-compressed.' + (type === 'image/webp' ? 'webp' : 'jpg'), type);
+        field('Position', select('pos', [['bc', 'Bottom centre'], ['br', 'Bottom right'], ['bl', 'Bottom left'], ['tc', 'Top centre'], ['tr', 'Top right'], ['tl', 'Top left']])),
+        field('Style', select('style', [['n', '1, 2, 3'], ['of', '1 of 10'], ['page', 'Page 1']])),
+        field('Start at', input('start', 'number', '1', { min: 0, step: 1 })),
+        field('Text size', select('fs', [['10', 'Small'], ['12', 'Medium'], ['15', 'Large']])),
+        field('First page', select('skip', [['no', 'Number it'], ['yes', 'Skip it (cover page)']]))),
+      action('Add page numbers', async () => {
+        if (!src) fail('Choose a PDF first.');
+        const pdf = await PDFDocument.load(src.bytes), font = await pdf.embedFont(StandardFonts.Helvetica);
+        const pages = pdf.getPages(), size = +val('fs'), start = Math.trunc(+val('start')) || 1, pos = val('pos'), style = val('style');
+        pages.forEach((page, i) => {
+          if (i === 0 && val('skip') === 'yes') return;
+          const n = start + i - (val('skip') === 'yes' ? 1 : 0), last = start + pages.length - 1 - (val('skip') === 'yes' ? 1 : 0);
+          const label = style === 'of' ? `${n} of ${last}` : style === 'page' ? `Page ${n}` : String(n);
+          const box = page.getCropBox(), rot = ((page.getRotation().angle % 360) + 360) % 360;
+          const [W, H] = rot % 180 ? [box.height, box.width] : [box.width, box.height];
+          const w = font.widthOfTextAtSize(label, size), m = 28;
+          const rx = pos[1] === 'c' ? (W - w) / 2 : pos[1] === 'r' ? W - m - w : m, ry = pos[0] === 'b' ? m : H - m - size;
+          const [ux, uy] = rot === 90 ? [box.width - ry, rx] : rot === 180 ? [box.width - rx, box.height - ry] : rot === 270 ? [ry, box.height - rx] : [rx, ry];
+          page.drawText(label, { x: box.x + ux, y: box.y + uy, size, font, color: rgb(0.1, 0.1, 0.1), rotate: degrees(rot) });
+        });
+        offer(await pdf.save(), stem(src.file) + '-numbered.pdf');
       })];
   },
+
+  'pdf-to-text'() {
+    let src; const info = h('p');
+    return [dropzone({ accept: 'application/pdf,.pdf', label: 'Choose a PDF', onFiles: async ([f]) => { src = await openPdf(f); info.textContent = `${f.name}: ${src.doc.numPages} pages`; } }), info,
+      action('Extract text', async () => {
+        if (!src) fail('Choose a PDF first.');
+        let all = '';
+        for (let n = 1; n <= src.doc.numPages; n++) {
+          say(`Reading page ${n} of ${src.doc.numPages}…`);
+          const items = (await (await src.doc.getPage(n)).getTextContent()).items;
+          let line = '', y = null;
+          for (const it of items) {
+            const iy = it.transform ? it.transform[5] : y;
+            if (y !== null && Math.abs(iy - y) > 3 && line) { all += line.trimEnd() + '\n'; line = ''; }
+            line += it.str + (it.hasEOL ? '\n' : ''); y = iy;
+            if (it.hasEOL) { all += line; line = ''; }
+          }
+          all += line.trimEnd() + (src.doc.numPages > 1 ? `\n\n----- end of page ${n} -----\n\n` : '\n');
+        }
+        if (!all.replace(/-----.*?-----|\s/g, '')) fail('No selectable text was found. This looks like a scanned PDF. This site does not do OCR (reading text from pictures).');
+        offer(new Blob([all], { type: 'text/plain;charset=utf-8' }), stem(src.file) + '.txt');
+        out.append(h('textarea', { readOnly: true, rows: 10, value: all.slice(0, 6000) + (all.length > 6000 ? '\n… (preview shortened, the download has everything)' : ''), ariaLabel: 'Text preview' }));
+      })];
+  },
+
+  'resize-image'() {
+    const files = []; const list = h('div');
+    const redraw = () => list.replaceChildren(fileList(files, redraw));
+    const presets = select('preset', [['', 'Custom'], ['200x230', 'Passport photo 200 × 230 px'], ['140x60', 'Signature 140 × 60 px'], ['413x531', 'Photo 3.5 × 4.5 cm (413 × 531 px)']]);
+    presets.addEventListener('change', () => { if (presets.value) { const [w, hh] = presets.value.split('x'); document.getElementById('w').value = w; document.getElementById('hh').value = hh; document.getElementById('mode').value = 'exact'; } });
+    return [dropzone({ accept: 'image/jpeg,image/png,image/webp', multiple: true, label: 'Add photos, scans or signatures', onFiles: f => { files.push(...f.filter(x => x.type.startsWith('image/'))); redraw(); } }), list,
+      h('div', { className: 'row' }, field('Quick sizes', presets), field('Width (px)', input('w', 'number', '', { min: 16, max: 6000 })), field('Height (px)', input('hh', 'number', '', { min: 16, max: 6000 })),
+        field('Resize mode', select('mode', [['fit', 'Fit inside (keeps shape)'], ['exact', 'Exact size (crops to fill)']])), field('Maximum size in KB (blank = none)', input('kb', 'number', '50', { min: 5 }))),
+      action('Resize image', async () => {
+        if (!files.length) fail('Add at least one image.');
+        const W = Math.trunc(+val('w')) || 0, H = Math.trunc(+val('hh')) || 0, kb = +val('kb') || 0, exact = val('mode') === 'exact';
+        if (exact && !(W && H)) fail('Exact size needs both width and height.');
+        const zip = new JSZip(); let last, lastName, report = [];
+        for (const f of files) {
+          say('Processing ' + f.name);
+          const bmp = await createImageBitmap(f, { imageOrientation: 'from-image' });
+          let tw = bmp.width, th = bmp.height;
+          if (exact) { tw = W; th = H; } else if (W || H) { const s = Math.min(W ? W / bmp.width : Infinity, H ? H / bmp.height : Infinity, 1); tw = Math.max(1, Math.round(bmp.width * s)); th = Math.max(1, Math.round(bmp.height * s)); }
+          let blob = null, scale = 1;
+          while (!blob && scale > 0.15) {
+            const cw = Math.max(1, Math.round(tw * scale)), ch = Math.max(1, Math.round(th * scale));
+            const c = h('canvas', { width: cw, height: ch }), x = c.getContext('2d');
+            x.fillStyle = '#fff'; x.fillRect(0, 0, cw, ch); x.imageSmoothingQuality = 'high';
+            if (exact) { const s = Math.max(cw / bmp.width, ch / bmp.height), dw = bmp.width * s, dh = bmp.height * s; x.drawImage(bmp, (cw - dw) / 2, (ch - dh) / 2, dw, dh); }
+            else x.drawImage(bmp, 0, 0, cw, ch);
+            if (!kb) { blob = await toBlob(c, 'image/jpeg', 0.9); break; }
+            const limit = kb * 1024; let b = await toBlob(c, 'image/jpeg', 0.1);
+            if (b.size <= limit) { let lo = 0.1, hi = 0.95; blob = b; for (let k = 0; k < 7; k++) { const mid = (lo + hi) / 2, t = await toBlob(c, 'image/jpeg', mid); if (t.size <= limit) { blob = t; lo = mid; } else hi = mid; } }
+            else if (exact) fail(`${f.name} cannot reach ${kb} KB at exactly ${W} × ${H} px. Raise the KB limit or use Fit inside.`);
+            else scale *= 0.85;
+          }
+          bmp.close();
+          if (!blob) fail(`${f.name} cannot get under ${kb} KB. Try a higher limit.`);
+          last = blob; lastName = stem(f) + '-resized.jpg'; zip.file(lastName, blob); report.push(`${f.name}: ${size(blob.size)}`);
+        }
+        if (files.length === 1) offer(last, lastName); else offer(await zip.generateAsync({ type: 'blob' }), 'resized-images.zip');
+        say('Done. ' + report.join(' · '));
+      })];
+  }
+
 };
 
 if (!window.PDFLib) say('A required script did not load. Please refresh the page.', true);

@@ -51,7 +51,9 @@ Reviews approve करने के लिए `https://luumiya.com/admin` खो
     node tests/server.mjs        # http://localhost:8788  (Node 22+)
     node tests/e2e.cjs           # दूसरे terminal में; Playwright चाहिए
 
-- नया guide: `src/content/guides/` में `.md` (800–1200 words; audit 10–12 guides ही मानता है)।
+- नया guide: `src/content/guides/` में `.md` (800–1200 words; audit 10–16 guides मानता है)।
+- नया tool: `src/content/tools.py` (TOOLS, WHY, TIPS), icon `src/content/icons.py`, और code `src/static/js/tools.js` में।
+- Brand बदलें तो `python3 scripts/make_assets.py` से og.png और icons दोबारा बनाएँ (Playwright चाहिए)।
 - Tool page text: `src/content/tools.py`। Policy pages: `src/content/pages/`।
 - कुछ बदलें तो `site.json` में `updated` date भी बदलें।
 
@@ -59,4 +61,5 @@ Reviews approve करने के लिए `https://luumiya.com/admin` खो
 - Contact और Privacy pages पर `site.json` वाला email और address **public** दिखेगा।
 - Policy pages सामान्य drafts हैं, कानूनी सलाह नहीं; publish करने से पहले पढ़ लें।
 - Accounts में email verification और password reset नहीं है।
-- `src/static/vendor/` में pdf-lib, pdf.js 4.10 और JSZip अपने licences के साथ हैं।
+- `src/static/vendor/` में pdf-lib, pdf.js 4.10 और JSZip, और `src/static/fonts/` में Plus Jakarta Sans (OFL) अपने licences के साथ हैं। सारे icons इसी project के लिए बनाए गए हैं, कोई बाहरी image या brand logo नहीं है।
+- AdSense चालू करने से पहले Privacy Policy, About, Contact और Terms एक बार पढ़कर अपनी स्थिति के हिसाब से जाँच लें।

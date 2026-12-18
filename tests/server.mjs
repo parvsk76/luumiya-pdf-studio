@@ -12,7 +12,7 @@ const DB = { prepare(q) { let args = []; const s = { bind(...a) { args = a; retu
 const env = { DB, ADMIN_TOKEN: 'local-admin' };
 const dist = new URL('../dist', import.meta.url).pathname;
 const types = { html: 'text/html; charset=utf-8', css: 'text/css', js: 'text/javascript', mjs: 'text/javascript', svg: 'image/svg+xml', xml: 'application/xml', txt: 'text/plain' };
-const headers = Object.fromEntries(readFileSync(dist + '/_headers', 'utf8').split('\n').slice(1).filter(Boolean).map(l => { const i = l.indexOf(':'); return [l.slice(0, i).trim(), l.slice(i + 1).trim()]; }));
+const headers = Object.fromEntries(readFileSync(dist + '/_headers', 'utf8').split('\n').slice(1).filter(Boolean).slice(0, readFileSync(dist + '/_headers', 'utf8').split('\n').slice(1).filter(Boolean).findIndex(l => !l.startsWith(' '))).map(l => { const i = l.indexOf(':'); return [l.slice(0, i).trim(), l.slice(i + 1).trim()]; }));
 
 http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://' + req.headers.host);

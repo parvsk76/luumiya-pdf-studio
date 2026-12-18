@@ -6,21 +6,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 SRC, DIST = ROOT / "src", ROOT / "dist"
 sys.path.insert(0, str(SRC / "content"))
-from tools import TOOLS  # noqa: E402
+from tools import TOOLS, WHY, TIPS  # noqa: E402
+from icons import svg as icon, HUES  # noqa: E402
 
 CFG = json.loads((ROOT / "site.json").read_text(encoding="utf-8"))
 BASE = CFG["url"].rstrip("/")
 ADS = bool(CFG["adsense_client"])
 esc = lambda s: html.escape(str(s), quote=True)
-PDF_ICON = ('<svg class="ico" viewBox="0 0 48 48" aria-hidden="true" focusable="false">'
-            '<path class="pg" d="M12 4h18l10 10v28a2 2 0 0 1-2 2H12a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z" fill="#fff" stroke="#e11d74" stroke-width="2.5"/>'
-            '<path d="M30 4v10h10" fill="#ffd0e4" stroke="#e11d74" stroke-width="2.5" stroke-linejoin="round"/>'
-            '<rect x="10" y="24" width="28" height="12" rx="3" fill="#e11d74"/>'
-            '<text x="24" y="33.5" text-anchor="middle" font-size="8" font-weight="700" fill="#fff" font-family="Arial">PDF</text></svg>')
-BELL = ('<button type="button" class="bell" id="bell" aria-label="What\'s new"><span aria-hidden="true">🔔</span>'
-        '<i class="dot" hidden></i></button>')
-CONSENT_DEFAULT = ("<script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments)}"
-                   "gtag('consent','default',{ad_storage:'denied',ad_user_data:'denied',ad_personalization:'denied',analytics_storage:'denied'});</script>")
+BY_SLUG = {t["slug"]: t for t in TOOLS}
+CATS = [("all", "All tools"), ("organize", "Organize"), ("optimize", "Optimize"), ("convert", "Convert"), ("edit", "Edit &amp; mark"), ("business", "Business")]
 
 def inline(s):
     s = esc(s)
@@ -47,33 +41,77 @@ GUIDES = {}
 for f in sorted((SRC / "content/guides").glob("*.md")):
     head, body = f.read_text(encoding="utf-8").split("\n---\n", 1)
     meta = dict(line.split(": ", 1) for line in head.splitlines())
-    GUIDES[f.stem] = {**meta, "slug": f.stem, "body": body}
+    assert meta["tool"] in BY_SLUG, f"{f.name}: unknown tool {meta['tool']}"
+    GUIDES[f.stem] = {**meta, "slug": f.stem, "body": body, "words": len(re.findall(r"[A-Za-z0-9][A-Za-z0-9’'.-]*", body))}
+for t in TOOLS:
+    for g in t["guides"]:
+        assert g in GUIDES, f"{t['slug']}: unknown guide {g}"
 
-NAV = [("/#tools", "Tools"), ("/blog", "Guides"), ("/about", "About"), ("/account", "My account")]
-FOOT = [("/about", "About"), ("/contact", "Contact"), ("/privacy-policy", "Privacy Policy"), ("/terms", "Terms"), ("/disclaimer", "Disclaimer"), ("/blog", "Guides"), ("#cookie-settings", "Cookie settings")]
+FOOT_GUIDES = ["compress-pdf-to-200kb-for-online-forms", "resize-photo-signature-for-online-forms", "how-to-merge-pdf-files", "how-to-redact-pdf-safely", "mask-aadhaar-before-sharing"]
+PAGES = []
+
+# ---------- reusable pieces ----------
+def logo_svg(uid):
+    return (f'<svg viewBox="0 0 40 40" aria-hidden="true"><defs><linearGradient id="{uid}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5b3df5"/><stop offset=".6" stop-color="#c026d3"/><stop offset="1" stop-color="#ff5a3c"/></linearGradient></defs>'
+            f'<rect width="40" height="40" rx="11" fill="url(#{uid})"/><path d="M13 9h10l6 6v16H13z" fill="#fff"/><path d="M23 9v6h6" fill="#e6d9ff"/><path d="M17 21h8M17 26h8" stroke="#7c3aed" stroke-width="2" stroke-linecap="round"/></svg>')
+
+def colors(t):
+    c1, c2 = HUES[t["id"]]
+    return f"--c1:{c1};--c2:{c2}"
+
+def tile(t, size="", live=False):
+    return f'<span class="tile {size}{" live" if live else ""}" style="{colors(t)}">{icon(t["id"])}</span>'
+
+def card(t):
+    return f'<a class="card rv" href="/{t["slug"]}" style="{colors(t)}">{tile(t)}<span><b>{esc(t["name"])}</b><small>{esc(t["card"])}</small></span></a>'
+
+def tools_grid(items, filt=False):
+    return '<ul class="tools-grid">' + "".join(f'<li data-cat="{t["cat"]}">{card(t)}</li>' for t in items) + "</ul>"
+
+def guide_cards(slugs):
+    return '<ul class="guide-grid">' + "".join(f'<li><a class="card rv" href="/blog/{s}" style="{colors(BY_SLUG[GUIDES[s]["tool"]])}"><b>{esc(GUIDES[s]["title"])}</b><small>{esc(GUIDES[s]["desc"])}</small></a></li>' for s in slugs) + "</ul>"
 
 def ad():
-    """Ad slot: only on content areas, always well below tools and forms. Empty until AdSense is configured."""
+    """Ad slot: only inside content areas, well below tools and forms. Empty until AdSense is configured."""
     if not (ADS and CFG["adsense_slot"]):
         return ""
     return (f'<aside class="ad" aria-label="Advertisement"><small>Advertisement</small><ins class="adsbygoogle" style="display:block" '
             f'data-ad-client="{esc(CFG["adsense_client"])}" data-ad-slot="{esc(CFG["adsense_slot"])}" data-ad-format="auto" data-full-width-responsive="true"></ins>'
             '<script src="/js/ads.js" defer></script></aside>')
 
-PAGES = []
+def crumbs(*items):
+    trail = [("/", "Home"), *items]
+    nav = '<nav class="crumbs" aria-label="Breadcrumb">' + " › ".join(f'<a href="{u}">{esc(n)}</a>' for u, n in trail[:-1]) + f" › {esc(trail[-1][1])}</nav>"
+    return nav, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": i + 1, "name": n, "item": BASE + u} for i, (u, n) in enumerate(trail)]}
+
+MENU = "".join(f'<a href="/{t["slug"]}">{tile(t, "sm")}{esc(t["name"])}</a>' for t in TOOLS)
+NAV = f"""<input type="checkbox" id="navcb" aria-label="Toggle menu"><label class="burger" for="navcb" aria-hidden="true"><i></i></label>
+<nav class="main" aria-label="Main"><div class="dd"><button type="button" aria-haspopup="true">Tools ▾</button><div class="menu">{MENU}</div></div>
+<a href="/blog">Guides</a><a href="/about">About</a><a href="/account">Account</a>
+<button type="button" class="icon-btn" id="theme" aria-label="Switch light or dark mode"><svg class="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg class="moon" viewBox="0 0 24 24"><path d="M21 13A9 9 0 1 1 11 3a7 7 0 0 0 10 10z"/></svg></button></nav>"""
+
+def footer():
+    tl = "".join(f'<li><a href="/{t["slug"]}">{esc(t["name"])}</a></li>' for t in TOOLS)
+    gl = "".join(f'<li><a href="/blog/{s}">{esc(GUIDES[s]["title"].split(" (")[0])}</a></li>' for s in FOOT_GUIDES)
+    co = "".join(f'<li><a href="{h}">{n}</a></li>' for h, n in [("/about", "About"), ("/contact", "Contact"), ("/privacy-policy", "Privacy Policy"), ("/terms", "Terms of Service"), ("/disclaimer", "Disclaimer"), ("/blog", "All guides"), ("/sitemap", "Sitemap")])
+    return f"""<footer class="bottom"><div class="wrap"><div class="fgrid">
+<div><a class="logo" href="/">{logo_svg("lg2")}<span>Luumiya</span></a><p>Free PDF and document tools that run inside your browser. Your files are not uploaded.</p></div>
+<div><h2>Tools</h2><ul>{tl}</ul></div><div><h2>Popular guides</h2><ul>{gl}</ul></div><div><h2>Company</h2><ul>{co}</ul></div></div>
+<p class="fine">© {CFG["updated"][:4]} {esc(CFG["name"])} · Managed by {esc(CFG["owner"])}, {esc(CFG["address"])}. Luumiya is an independent project and is not affiliated with Adobe, Google or any government body. PDF is a trademark of Adobe Inc. Tools are utilities, not legal or tax advice.</p></div></footer>"""
 
 def page(path, title, desc, body, *, scripts=(), schema=(), index=True, ads=False, kind="page"):
     url = BASE + (path if path != "/" else "/")
     head = [f"<title>{esc(title)}</title>", f'<meta name="description" content="{esc(desc)}">', f'<link rel="canonical" href="{url}">',
             f'<meta property="og:title" content="{esc(title)}">', f'<meta property="og:description" content="{esc(desc)}">',
             f'<meta property="og:url" content="{url}">', f'<meta property="og:type" content="{"article" if kind == "guide" else "website"}">',
-            f'<meta property="og:site_name" content="{esc(CFG["name"])}">', '<meta name="twitter:card" content="summary">']
-    if not index:
-        head.append('<meta name="robots" content="noindex,nofollow">')
+            f'<meta property="og:site_name" content="{esc(CFG["name"])}">', f'<meta property="og:image" content="{BASE}/og.png">',
+            '<meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">',
+            '<meta name="twitter:card" content="summary_large_image">', f'<meta name="twitter:image" content="{BASE}/og.png">',
+            '<meta name="theme-color" content="#5b3df5">', '<link rel="manifest" href="/manifest.webmanifest">',
+            '<link rel="apple-touch-icon" href="/apple-touch-icon.png">']
+    head.append('<meta name="robots" content="noindex,nofollow">' if not index else '<meta name="robots" content="index,follow,max-image-preview:large">')
     if CFG["google_site_verification"]:
         head.append(f'<meta name="google-site-verification" content="{esc(CFG["google_site_verification"])}">')
-    if ADS:
-        head.append(CONSENT_DEFAULT)
     if ADS and ads:
         head.append(f'<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client={esc(CFG["adsense_client"])}" crossorigin="anonymous"></script>')
     for s in schema:
@@ -85,16 +123,19 @@ def page(path, title, desc, body, *, scripts=(), schema=(), index=True, ads=Fals
 <meta name="viewport" content="width=device-width,initial-scale=1">
 {chr(10).join(head)}
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/css/style.css">
+<script src="/js/theme.js"></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
-<header><div class="wrap"><a class="logo" href="/">{PDF_ICON}<span>Luumiya</span></a><nav aria-label="Main">{"".join(f'<a href="{h}">{t}</a>' for h, t in NAV)}</nav>{BELL}</div></header>
+<header class="top"><div class="wrap"><a class="logo" href="/">{logo_svg("lg1")}<span>Luumiya</span></a>{NAV}</div></header>
 <main id="main" class="wrap">
 {body}
 </main>
-<footer><div class="wrap"><p>{"".join(f'<a href="{h}">{t}</a>' for h, t in FOOT)}</p><p>{"".join(f'<a href="/{t["slug"]}">{t["name"]}</a>' for t in TOOLS)}</p><p>© {CFG["updated"][:4]} {esc(CFG["name"])} · Managed by {esc(CFG["owner"])} · Your files are processed on your device.</p></div></footer>
-{"".join(scripts)}<script src="/js/consent.js" defer></script><script src="/js/updates.js" defer></script>
+{footer()}
+{"".join(scripts)}
+<script src="/js/site.js" defer></script>
 </body>
 </html>
 """
@@ -104,89 +145,123 @@ def page(path, title, desc, body, *, scripts=(), schema=(), index=True, ads=Fals
     if index:
         PAGES.append({"url": path, "title": title, "desc": desc, "kind": kind})
 
-def tool_cards(exclude=None):
-    return '<ul class="grid">' + "".join(f'<li><a href="/{t["slug"]}">{PDF_ICON}<b>{t["name"]}</b><small>{t["card"]}</small></a></li>' for t in TOOLS if t["slug"] != exclude) + "</ul>"
-
-def guide_cards(slugs):
-    return '<ul class="grid">' + "".join(f'<li><a href="/blog/{s}"><b>{esc(GUIDES[s]["title"])}</b><small>{esc(GUIDES[s]["desc"])}</small></a></li>' for s in slugs) + "</ul>"
-
-def crumbs(*items):
-    trail = [("/", "Home"), *items]
-    nav = '<p class="crumbs">' + " › ".join(f'<a href="{u}">{esc(n)}</a>' for u, n in trail[:-1]) + f" › {esc(trail[-1][1])}</p>"
-    return nav, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": i + 1, "name": n, "item": BASE + u} for i, (u, n) in enumerate(trail)]}
-
 APP = '<script src="/js/app.js" defer></script>'
 
-def build():
-    shutil.rmtree(DIST, ignore_errors=True)
-    shutil.copytree(SRC / "static", DIST)
+HOME_FAQ = [
+ ("Are my files uploaded to your server?", "No. Every PDF and image tool runs inside your browser, on your device. The file is never sent to Luumiya. You can confirm it in your browser's Network tab while a tool runs."),
+ ("Is Luumiya really free?", "Yes. The tools are free, with no watermark and no sign-up. The site may show clearly labelled ads to pay for hosting, and ads never receive your files."),
+ ("Can I compress a PDF to 100 KB or 200 KB?", "Yes, within limits. Enter your size limit in KB and the tool looks for the clearest version that fits. Long, image-heavy files may not stay readable at very small sizes, so check the result."),
+ ("Does it work on a phone?", "Yes. The tools work in current mobile browsers such as Chrome and Safari. For very large files, a laptop has more memory and is faster."),
+ ("Is the signature legally valid?", "The Sign PDF tool adds an image of your signature. It is not a Digital Signature Certificate or Aadhaar eSign. Whether an image signature is accepted depends on the recipient and the type of document, so ask them."),
+ ("Why does my compressed or redacted PDF have no selectable text?", "Strong compression and redaction rebuild each page as an image so that hidden content cannot be recovered. The tool pages say when this happens."),
+]
+USE_CASES = ["Job applications", "Exam and admission forms", "GST invoices", "Rental agreements", "Scholarship documents", "Bank statements", "Resumes", "Passport photos", "Contracts", "School projects", "Receipts and claims"]
 
-    reviews = """<section id="reviews" class="narrow"><h2>What users say</h2><div id="review-list"><p>Loading reviews…</p></div>
+def hero_art():
+    lines = "<i></i>" * 7
+    fl = lambda cls, key: f'<span class="float {cls}">{tile(BY_SLUG[key], "lg", True)}</span>'
+    return (f'<div class="stage-art" aria-hidden="true"><div class="sheet s1">{lines}</div><div class="sheet s2">{lines}</div>'
+            f'<div class="sheet main"><span class="tag">PDF</span><div class="kb">48 KB<small>Example: 3.2 MB before, shrunk on your device</small></div><div class="bar"><b></b></div>{"<i></i>" * 5}</div>'
+            f'{fl("f1", "merge-pdf")}{fl("f2", "compress-pdf")}{fl("f3", "sign-pdf")}{fl("f4", "split-pdf")}<span class="spark p1"></span><span class="spark p2"></span></div>')
+
+def reviews_block():
+    return """<section id="reviews" class="block narrow"><h2>What users say</h2><div id="review-list"><p>Loading reviews…</p></div>
 <details><summary>Write a review</summary><form id="review-form"><div class="row"><label class="f">Name<input type="text" name="name" required minlength="2" maxlength="40"></label>
 <label class="f">Rating<select name="rating" required><option value="">Choose</option><option value="5">5 – Excellent</option><option value="4">4 – Good</option><option value="3">3 – Average</option><option value="2">2 – Poor</option><option value="1">1 – Bad</option></select></label></div>
 <label class="f">Your experience<textarea name="body" rows="3" required minlength="15" maxlength="600"></textarea></label>
 <label class="hp" aria-hidden="true">Leave empty<input type="text" name="website" tabindex="-1" autocomplete="off"></label>
 <button class="btn">Submit review</button><p id="review-msg" role="status"></p><p><small>Reviews are moderated and shown publicly. No links or private details.</small></p></form></details></section>"""
 
-    home = f"""<section class="hero"><span class="eyebrow"><span class="pulse"></span>Runs on your device · Nothing uploaded</span>
-<h1>Free PDF tools that keep your files with you</h1>
-<p class="lead">Merge, split, compress, redact, sign and convert documents right in your browser. Your files are not uploaded.</p>
-<ul class="badges"><li>No upload</li><li>No sign-up needed</li><li>No watermark added</li><li>Works on mobile and desktop</li></ul></section>
-<h2 id="tools">Choose a tool</h2>{tool_cards()}
-<h2>How your privacy is protected</h2>
-<div class="narrow"><p>Ordinary online converters send your document to their server. Here the page downloads the tool to <em>your</em> device and does the work there. That suits marksheets, ID copies, bank statements and contracts.</p>
-<p class="note"><strong>Honest limits:</strong> speed depends on your device, each file is limited to 100 MB, and some jobs (strong compression, redaction) turn pages into images. Every tool page lists its limitations.</p></div>
-<h2>Popular guides</h2>{guide_cards(["compress-pdf-to-200kb-for-online-forms", "mask-aadhaar-before-sharing", "how-to-merge-pdf-files", "how-to-redact-pdf-safely", "electronic-signature-vs-digital-signature", "image-to-pdf-guide"])}
-<p><a href="/blog">All guides →</a></p>
-{ad()}
-{reviews}"""
-    page("/", "Luumiya – Free PDF Tools Online: Merge, Compress, Sign, No Upload",
-         "Free private PDF tools: merge, split, compress to KB, redact, sign, convert and invoice generator. Files are processed in your browser, never uploaded.",
-         home, scripts=[APP], ads=True, schema=[{"@type": "WebSite", "name": CFG["name"], "url": BASE + "/"},
-                                                  {"@type": "Organization", "name": CFG["name"], "url": BASE + "/", "email": CFG["email"]}])
+def build():
+    shutil.rmtree(DIST, ignore_errors=True)
+    shutil.copytree(SRC / "static", DIST)
 
+    # ---------- home ----------
+    n = len(TOOLS)
+    chips = "".join(f'<button type="button" class="chip" data-cat="{c}" aria-pressed="{"true" if c == "all" else "false"}">{l}</button>' for c, l in CATS)
+    marq = "".join(f"<span>{u}</span>" for u in USE_CASES)
+    faq = "".join(f"<details><summary>{esc(q)}</summary><p>{esc(a)}</p></details>" for q, a in HOME_FAQ)
+    home = f"""<section class="hero"><div><span class="eyebrow">Free · Private · No sign-up</span>
+<h1>PDF tools that <span class="grad-text">never touch your files</span></h1>
+<p class="lead">Merge, compress to a KB limit, split, redact, sign, rotate, number pages and convert, right in your browser. Fast on your phone, private by design, and free to use.</p>
+<div class="cta-row"><a class="btn" href="#tools">Explore {n} free tools</a><a class="btn alt" href="/compress-pdf">Compress a PDF</a></div>
+<ul class="badges"><li>No upload</li><li>No watermark</li><li>Works on mobile</li><li>Light &amp; dark mode</li></ul></div>{hero_art()}</section>
+<div class="marq" aria-label="Popular uses"><div>{marq}<span aria-hidden="true"></span>{marq.replace("<span>", '<span aria-hidden="true">')}</div></div>
+<section class="block" id="tools"><h2>Choose a tool</h2><label class="f narrow">Search tools and guides<input type="text" id="q" autocomplete="off" placeholder="e.g. compress to 200kb, photo 50kb, merge"></label><ul id="q-results"></ul>
+<div class="chips" role="group" aria-label="Filter tools">{chips}</div>{tools_grid(TOOLS)}</section>
+<section class="block"><h2>How it works</h2><ol class="steps3"><li class="rv"><b>Pick a tool</b>Open the tool you need. The page loads it into your browser once.</li>
+<li class="rv"><b>Choose your file</b>Drop a PDF or image. It is read on your device and is not sent anywhere.</li>
+<li class="rv"><b>Download the result</b>Open it, check it, and keep it. Close the tab and nothing stays behind.</li></ol></section>
+<section class="block"><div class="panel rv"><span class="eyebrow" style="background:rgba(255,255,255,.14);color:#fff">Privacy you can verify</span><h2>Your documents are yours</h2>
+<p>Marksheets, ID copies, salary slips and contracts should not travel to a stranger's server just to be resized or joined. Luumiya sends the <em>tool</em> to you, not your file to us.</p>
+<div><span class="stat"><b>0 bytes</b><span>of your files uploaded</span></span><span class="stat"><b>{n}</b><span>free tools</span></span><span class="stat"><b>₹0</b><span>and no account needed</span></span></div>
+<div class="net" aria-hidden="true">POST /upload-your-pdf<br><span class="ok">✔ never happens</span> <span class="cur"></span></div>
+<p style="margin-bottom:0"><a href="/privacy-policy">Read the privacy policy</a> · <a href="/about">How Luumiya works</a></p></div></section>
+<section class="block"><h2>Made for everyday paperwork</h2><div class="cols"><div><p>Most document jobs are small but urgent: a recruiter wants one file, an exam portal wants a photo under 50 KB, a landlord asks for a copy of an ID, or a client needs an invoice today. Luumiya brings the common tools together in one clean place, with plain instructions and honest limits on every page.</p>
+<p>You can <a href="/compress-pdf">compress a PDF to 200 KB</a>, <a href="/merge-pdf">merge PDF files</a> into one, <a href="/redact-pdf">black out private details</a>, <a href="/resize-image">resize a photo and signature to exact pixels and KB</a> or <a href="/invoice-generator">create a GST invoice</a>, without installing anything.</p></div>
+<div><p>Each tool is backed by a plain-language guide that explains the common mistakes, such as why simple black boxes do not hide text, or why a signature image is not a digital signature. We would rather tell you what a tool cannot do than let you find out after a rejection.</p>
+<p>The site is lightweight and keyboard friendly, and once a tool page has finished loading, the processing itself needs no internet connection.</p></div></div></section>
+<section class="block"><h2>Popular guides</h2>{guide_cards(["compress-pdf-to-200kb-for-online-forms", "resize-photo-signature-for-online-forms", "mask-aadhaar-before-sharing", "how-to-merge-pdf-files", "how-to-redact-pdf-safely", "electronic-signature-vs-digital-signature"])}<p><a class="btn alt" href="/blog">All guides →</a></p></section>
+<section class="block faq narrow"><h2>Frequently asked questions</h2>{faq}</section>
+{ad()}
+{reviews_block()}
+<section class="block"><div class="cta rv"><h2>Ready when you are</h2><p class="lead" style="margin:0 auto">Pick a tool and finish the job in a minute. No account, no upload.</p><a class="btn" href="#tools">Start now</a></div></section>"""
+    page("/", "Luumiya: Free PDF Tools – Merge, Compress, Sign, No Upload",
+         "Free private PDF tools: merge, split, compress to KB, redact, sign, rotate, convert, resize photos and make invoices. Processed in your browser, never uploaded.",
+         home, scripts=[APP], ads=True,
+         schema=[{"@type": "WebSite", "name": CFG["name"], "url": BASE + "/"},
+                 {"@type": "Organization", "name": CFG["name"], "url": BASE + "/", "email": CFG["email"], "logo": BASE + "/icon-512.png"},
+                 {"@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": q, "acceptedAnswer": {"@type": "Answer", "text": a}} for q, a in HOME_FAQ]}])
+
+    # ---------- tool pages ----------
     for t in TOOLS:
         nav, bc = crumbs(("/" + t["slug"], t["name"]))
         li = lambda xs: "".join(f"<li>{esc(x)}</li>" for x in xs)
-        body = f"""{nav}<h1>{esc(t["h1"])}</h1><p class="lead">{esc(t["intro"])}</p>
-<div class="tool"><div id="app" data-tool="{t["id"]}"><p>Loading the tool…</p></div><noscript><p>Please enable JavaScript to use this tool.</p></noscript></div>
+        more = [x for x in TOOLS if x is not t and x["cat"] == t["cat"]] + [x for x in TOOLS if x is not t and x["cat"] != t["cat"]]
+        body = f"""{nav}<section class="tool-hero" style="{colors(t)}">{tile(t, "xl", True)}<div><h1>{esc(t["h1"])}</h1><p class="lead">{esc(t["intro"])}</p></div></section>
+<ul class="badges"><li>Files stay on your device</li><li>Free, no watermark</li><li>No sign-up</li></ul>
+<div class="tool" style="{colors(t)}"><div id="app" data-tool="{t["id"]}"><p>Loading the tool…</p></div><noscript><p>Please enable JavaScript to use this tool.</p></noscript></div>
 <p id="presets"></p>
-<div class="narrow"><h2>How to use {esc(t["name"])}</h2><ol>{li(t["steps"])}</ol>
-<h2>Good to know</h2><ul>{li(t["limits"])}</ul>
-<h2>Questions</h2>{"".join(f"<details><summary>{esc(q)}</summary><p>{esc(a)}</p></details>" for q, a in t["faq"])}
-<p>Read our <a href="/privacy-policy">privacy policy</a> and <a href="/disclaimer">disclaimer</a>.</p></div>
+<section class="block narrow"><h2>Why use {esc(t["name"])}?</h2><p>{esc(WHY[t["id"]])}</p></section>
+<section class="block"><h2>How to use {esc(t["name"])}</h2><ol class="flow">{li(t["steps"])}</ol></section>
+<section class="block narrow"><h2>How {esc(t["name"])} keeps your file private</h2><p>When you press the button, your browser reads the file from your own device and runs the code that was loaded with this page. The result is built in memory and offered as a download. Nothing is sent to Luumiya or to any other server, and you can confirm that in the Network tab of your browser's developer tools. Because the work happens on your device, speed depends on your phone or computer, and very large files may need more memory. On a shared computer, close the tab and delete the downloaded file when you finish.</p></section>
+<section class="block narrow"><h2>Tips for better results</h2><ul>{li(TIPS[t["id"]])}</ul>
+<p class="note"><strong>Before you share the result:</strong> open it, look at every page, and keep your original file. Share only what the other person needs, and delete temporary copies from shared computers.</p></section>
+<div class="cols"><section><h2>Good to know</h2><ul class="good">{li(t["limits"])}</ul></section>
+<section class="faq"><h2>Questions</h2>{"".join(f"<details><summary>{esc(q)}</summary><p>{esc(a)}</p></details>" for q, a in t["faq"])}<p>Read our <a href="/privacy-policy">privacy policy</a> and <a href="/disclaimer">disclaimer</a>.</p></section></div>
 {ad()}
-<h2>Related guides</h2>{guide_cards(t["guides"])}
-<h2>More tools</h2>{tool_cards(t["slug"])}"""
+<section class="block"><h2>Related guides</h2>{guide_cards(t["guides"])}</section>
+<section class="block"><h2>More free tools</h2>{tools_grid(more[:6])}</section>"""
         libs = ['<script src="/vendor/pdf-lib.min.js"></script>']
-        if t["id"] in ("split", "pdf-to-image"):
+        if t["id"] in ("split", "pdf-to-image", "resize-image"):
             libs.append('<script src="/vendor/jszip.min.js"></script>')
         page("/" + t["slug"], t["title"], t["desc"], body, ads=True, kind="tool",
              scripts=libs + ['<script type="module" src="/js/tools.js"></script>', APP],
-             schema=[{"@type": "WebApplication", "name": t["name"], "url": f'{BASE}/{t["slug"]}', "applicationCategory": "UtilitiesApplication", "operatingSystem": "Any", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "INR"}},
+             schema=[{"@type": "WebApplication", "name": t["name"], "url": f'{BASE}/{t["slug"]}', "applicationCategory": "UtilitiesApplication", "operatingSystem": "Any", "browserRequirements": "Requires JavaScript", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "INR"}},
                      bc, {"@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": q, "acceptedAnswer": {"@type": "Answer", "text": a}} for q, a in t["faq"]]}])
 
-    page("/blog", "PDF Guides and How-Tos – Luumiya Blog", "Practical guides on compressing, merging, redacting, signing and converting PDFs, plus invoices.",
-         f'<h1>Guides</h1><p class="lead">Practical help for everyday document work.</p>{guide_cards(list(GUIDES))}{ad()}', ads=True)
+    # ---------- blog ----------
+    page("/blog", "PDF Guides and How-Tos – Luumiya Blog", "Practical guides on compressing, merging, redacting, signing and converting PDFs, resizing photos for forms, and invoices.",
+         f'<section class="page-hero"><span class="eyebrow">Guides</span><h1>Practical <span class="grad-text">document guides</span></h1><p class="lead">Plain-language help for everyday paperwork, each with a free tool to finish the job.</p></section>{guide_cards(list(GUIDES))}{ad()}', ads=True)
 
     slugs = list(GUIDES)
-    by_slug = {t["slug"]: t for t in TOOLS}
     for i, (slug, g) in enumerate(GUIDES.items()):
         nav, bc = crumbs(("/blog", "Guides"), ("/blog/" + slug, g["title"]))
-        t = by_slug[g["tool"]]
+        t = BY_SLUG[g["tool"]]
         same = [s for s in slugs if s != slug and GUIDES[s]["tool"] == g["tool"]]
-        related = (same + [slugs[(i + k) % len(slugs)] for k in (1, 2, 3, 4)])
-        related = list(dict.fromkeys(s for s in related if s != slug))[:3]
-        body = f"""{nav}<article class="narrow"><h1>{esc(g["title"])}</h1><p class="lead">{esc(g["desc"])}</p>
-<p><small>By {esc(CFG["owner"])} · Updated {CFG["updated"]}</small></p>
-<p class="note">Try it now: <a href="/{t["slug"]}">{t["name"]}</a>. Free, and your file is not uploaded.</p>
+        related = list(dict.fromkeys(s for s in same + [slugs[(i + k) % len(slugs)] for k in (1, 2, 3, 4)] if s != slug))[:3]
+        body = f"""{nav}<article class="prose"><h1>{esc(g["title"])}</h1><p class="lead">{esc(g["desc"])}</p>
+<p><small>By {esc(CFG["owner"])} · Updated {CFG["updated"]} · {max(1, round(g["words"] / 200))} min read</small></p>
+<a class="card" href="/{t["slug"]}" style="{colors(t)};margin:18px 0">{tile(t, "lg", True)}<span><b>Try it now: {esc(t["name"])}</b><small>Free, and your file is not uploaded.</small></span></a>
 {markdown(g["body"])}</article>
 {ad()}
-<h2>Read next</h2>{guide_cards(related)}"""
+<section class="block"><h2>Read next</h2>{guide_cards(related)}</section>"""
         page("/blog/" + slug, g["title"] + " | Luumiya", g["desc"], body, ads=True, kind="guide",
-             schema=[{"@type": "BlogPosting", "headline": g["title"], "description": g["desc"], "datePublished": CFG["updated"], "dateModified": CFG["updated"],
-                      "author": {"@type": "Person", "name": CFG["owner"]}, "mainEntityOfPage": f"{BASE}/blog/{slug}"}, bc])
+             schema=[{"@type": "BlogPosting", "headline": g["title"], "description": g["desc"], "datePublished": CFG["updated"], "dateModified": CFG["updated"], "image": BASE + "/og.png",
+                      "author": {"@type": "Person", "name": CFG["owner"]}, "publisher": {"@type": "Organization", "name": CFG["name"], "logo": {"@type": "ImageObject", "url": BASE + "/icon-512.png"}},
+                      "mainEntityOfPage": f"{BASE}/blog/{slug}"}, bc])
 
+    # ---------- content pages ----------
     for f in sorted((SRC / "content/pages").glob("*.html")):
         raw = f.read_text(encoding="utf-8")
         title = re.search(r"<!--title: (.*?)-->", raw).group(1)
@@ -194,9 +269,23 @@ def build():
         body = re.sub(r"<!--.*?-->\n?", "", raw)
         for k in ("owner", "email", "address", "updated"):
             body = body.replace("{" + k + "}", esc(CFG[k]))
-        page("/" + f.stem, title, desc, f'<div class="narrow">{body}</div>')
+        heads = re.findall(r"<h2>(.*?)</h2>", body)
+        for i, hd in enumerate(heads, 1):
+            body = body.replace(f"<h2>{hd}</h2>", f'<h2 id="s{i}">{hd}</h2>', 1)
+        if len(heads) >= 5:
+            toc = '<nav class="toc" aria-label="On this page"><b>On this page</b><ol>' + "".join(f'<li><a href="#s{i}">{re.sub(r"^\d+\. ", "", hd)}</a></li>' for i, hd in enumerate(heads, 1)) + "</ol></nav>"
+            body = body.replace("</p>", "</p>" + toc, 1)
+        nav, bc = crumbs(("/" + f.stem, re.sub(r" [–-] .*", "", title)))
+        page("/" + f.stem, title, desc, f'{nav}<div class="prose">{body}</div>{ad()}', ads=True, schema=[bc])
 
-    page("/account", "My Account – Optional Sign-in", "Optional account to sync saved settings and history.", """<div class="narrow" id="account"><h1>My account</h1>
+    # ---------- html sitemap ----------
+    sm = ("<h2>Tools</h2><ul class=\"sitemap-list\">" + "".join(f'<li><a href="/{t["slug"]}">{esc(t["name"])}</a></li>' for t in TOOLS) + "</ul>"
+          "<h2>Guides</h2><ul class=\"sitemap-list\">" + "".join(f'<li><a href="/blog/{s}">{esc(g["title"])}</a></li>' for s, g in GUIDES.items()) + "</ul>"
+          "<h2>Company and policies</h2><ul class=\"sitemap-list\">" + "".join(f'<li><a href="{h}">{n}</a></li>' for h, n in [("/about", "About"), ("/contact", "Contact"), ("/privacy-policy", "Privacy Policy"), ("/terms", "Terms of Service"), ("/disclaimer", "Disclaimer"), ("/blog", "Guides home"), ("/", "Home")]) + "</ul>")
+    page("/sitemap", "Sitemap – All Luumiya Tools and Guides", "A list of every tool, guide and policy page on Luumiya.", f'<div class="prose"><h1>Sitemap</h1><p>Every page on Luumiya in one place.</p>{sm}</div>')
+
+    # ---------- account / admin / 404 ----------
+    page("/account", "My Account – Optional Sign-in", "Optional account to sync saved settings and history.", """<div class="prose" id="account"><h1>My account</h1>
 <p>An account is <strong>optional</strong>. It only syncs your saved settings and tool history between devices. Your documents are never stored. There is no password reset yet, so keep your password safe.</p>
 <p id="acc-status" class="status" role="status"></p>
 <form id="auth" class="tool"><label class="f">Email<input type="email" name="email" required autocomplete="email"></label>
@@ -205,31 +294,29 @@ def build():
 <button class="btn" value="login">Log in</button><button class="btn alt" value="signup">Create account</button></form>
 <div id="profile" hidden><p>Signed in as <strong id="who"></strong></p><button type="button" class="btn alt" id="logout">Log out</button><button type="button" class="btn alt" id="delete">Delete account</button></div>
 <h2>Recent activity</h2><ul id="history"></ul><button type="button" class="mini" id="clear">Clear history and saved settings</button></div>""", scripts=[APP], index=False)
-
-    page("/admin", "Review moderation", "Moderation.", """<div class="narrow" id="admin"><h1>Review moderation</h1><label class="f">Admin token<input type="password" id="token" autocomplete="off"></label>
+    page("/admin", "Review moderation", "Moderation.", """<div class="prose" id="admin"><h1>Review moderation</h1><label class="f">Admin token<input type="password" id="token" autocomplete="off"></label>
 <button type="button" class="btn" id="load">Load reviews</button><p id="admin-msg" role="status"></p><div id="admin-list"></div></div>""", scripts=[APP], index=False)
+    page("/404", "Page not found – Luumiya", "Page not found.", f'<section class="page-hero"><h1>Page not found</h1><p class="lead">That page does not exist, but these tools do.</p></section>{tools_grid(TOOLS)}', index=False)
 
-    page("/404", "Page not found – Luumiya", "Page not found.", f'<h1>Page not found</h1><p>Pick a tool below or go to the <a href="/">home page</a>.</p>{tool_cards()}', index=False)
-
-    urls = "".join(f"<url><loc>{BASE}{p['url']}</loc><lastmod>{CFG['updated']}</lastmod></url>\n" for p in PAGES)
+    # ---------- machine files ----------
+    urls = "".join(f"<url><loc>{BASE}{p['url']}</loc><lastmod>{CFG['updated']}</lastmod><priority>{'1.0' if p['url'] == '/' else '0.9' if p['kind'] == 'tool' else '0.7' if p['kind'] == 'guide' else '0.4'}</priority></url>\n" for p in PAGES)
     (DIST / "sitemap.xml").write_text(f'<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n{urls}</urlset>\n', encoding="utf-8")
-    (DIST / "robots.txt").write_text(f"User-agent: *\nAllow: /\nDisallow: /api/\n\nSitemap: {BASE}/sitemap.xml\n")
+    (DIST / "robots.txt").write_text(f"User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /admin\n\nSitemap: {BASE}/sitemap.xml\n")
     index = [{"url": p["url"], "title": p["title"], "desc": p["desc"], "type": p["kind"]} for p in PAGES]
     (DIST / "search-index.js").write_text("window.SEARCH_INDEX=" + json.dumps(index, ensure_ascii=False) + ";\n", encoding="utf-8")
-
     home_file = DIST / "index.html"
     h = home_file.read_text(encoding="utf-8")
-    h = h.replace('<h2 id="tools">', '<label class="f narrow">Search tools and guides<input type="text" id="q" autocomplete="off" placeholder="e.g. compress to 200kb"></label><ul id="q-results"></ul>\n<h2 id="tools">')
     h = h.replace("</body>", '<script src="/search-index.js" defer></script><script src="/js/search.js" defer></script>\n</body>')
     home_file.write_text(h, encoding="utf-8")
-
-    (DIST / "updates.json").write_text(json.dumps(CFG.get("updates", []), ensure_ascii=False), encoding="utf-8")
-    (DIST / "favicon.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#e11d74"/><path d="M20 14h9v28h17v8H20z" fill="#ffffff"/></svg>')
+    (DIST / "favicon.svg").write_text(logo_svg("lgf").replace("<svg ", '<svg xmlns="http://www.w3.org/2000/svg" ', 1))
+    (DIST / "manifest.webmanifest").write_text(json.dumps({"name": "Luumiya PDF Tools", "short_name": "Luumiya", "start_url": "/", "display": "standalone", "background_color": "#f6f3ff", "theme_color": "#5b3df5",
+        "icons": [{"src": "/icon-192.png", "sizes": "192x192", "type": "image/png"}, {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png"}]}))
 
     headers = ["/*", "  X-Content-Type-Options: nosniff", "  Referrer-Policy: strict-origin-when-cross-origin", "  X-Frame-Options: DENY",
-               "  Permissions-Policy: camera=(), microphone=(), geolocation=()"]
+               "  Permissions-Policy: camera=(), microphone=(), geolocation=()",
+               "/fonts/*", "  Cache-Control: public, max-age=31536000, immutable", "/vendor/*", "  Cache-Control: public, max-age=2592000"]
     if not ADS:  # AdSense loads from many domains, so the strict policy applies only while ads are off
-        headers.append("  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'")
+        headers.insert(1, "  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'")
     (DIST / "_headers").write_text("\n".join(headers) + "\n")
     if ADS:
         (DIST / "ads.txt").write_text(f"google.com, {CFG['adsense_client'].replace('ca-', '')}, DIRECT, f08c47fec0942fa0\n")

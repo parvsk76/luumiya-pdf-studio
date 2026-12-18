@@ -70,6 +70,20 @@ async function sample(name, pages, rotate = 0) {
   await step('sign', async () => { await open('sign-pdf'); await give(rot, () => text('.stage canvas')); await page.fill('#typed', 'Parveen Kumar'); await page.click('.stage', { position: { x: 300, y: 300 } }); await text('.sig'); const r = await get('Save signed PDF'); check('sign', await pagesOf(r) === 1); fs.copyFileSync(r.f, '/tmp/signed-rot.pdf'); await page.screenshot({ path: '/tmp/sign.png' }); });
   await step('invoice', async () => { await open('invoice-generator'); await page.fill('#from', 'Luumiya\nHansi, Haryana'); await page.fill('#to', 'ग्राहक नाम'); await page.fill('.item .d', 'Design service'); await page.fill('.item .r', '10000'); await page.fill('#disc', '500'); check('invoice total', (await page.textContent('#app')).includes('11,210.00')); const r = await get('Download PDF'); check('invoice pdf', await pagesOf(r) === 1); fs.copyFileSync(r.f, '/tmp/invoice.pdf'); });
 
+  await step('rotate', async () => { await open('rotate-pdf'); await give(a, () => page.waitForSelector('text=3 pages')); await page.fill('#ranges', '1'); const r = await get('Rotate PDF'); const d = await PDFDocument.load(r.bytes); check('rotate', d.getPage(0).getRotation().angle === 90 && d.getPage(1).getRotation().angle === 0); });
+  await step('pagenumbers', async () => { await open('add-page-numbers'); await give(rot, () => page.waitForSelector('text=1 pages')); await page.selectOption('#style', 'page'); const r1 = await get('Add page numbers'); fs.copyFileSync(r1.f, '/tmp/num-rot.pdf');
+    await give(a, () => page.waitForSelector('text=3 pages')); await page.selectOption('#skip', 'yes'); const r = await get('Add page numbers'); const t = await textOf(r); check('page numbers', t.includes('Page 2') && !t.includes('Page 3') && await pagesOf(r) === 3, t.match(/Page \d/g)?.join(',')); });
+  await step('pdf-to-text', async () => { await open('pdf-to-text'); await give(a, () => page.waitForSelector('text=3 pages')); const r = await get('Extract text'); check('pdf to text', r.bytes.toString().includes('SECRET-12345 page 2') && r.name.endsWith('.txt')); });
+  await step('resize-image', async () => {
+    await open('resize-image');
+    const png = await page.evaluate(() => { const c = document.createElement('canvas'); c.width = 900; c.height = 700; const x = c.getContext('2d'); const im = x.createImageData(900, 700); for (let i = 0; i < im.data.length; i++) im.data[i] = i % 4 === 3 ? 255 : Math.random() * 255; x.putImageData(im, 0, 0); return c.toDataURL('image/png').split(',')[1]; });
+    const f = path.join(tmp, 'noise.png'); fs.writeFileSync(f, Buffer.from(png, 'base64'));
+    await give(f, () => text('.files li')); await page.selectOption('#preset', '200x230'); await page.fill('#kb', '50');
+    const r = await get('Resize image'); const dim = await page.evaluate(async d => { const b = await createImageBitmap(new Blob([new Uint8Array(d)])); return [b.width, b.height]; }, [...r.bytes]);
+    check('resize image', r.bytes.length <= 51200 && dim[0] === 200 && dim[1] === 230, `${r.bytes.length} bytes ${dim}`);
+  });
+  await step('theme', async () => { await open(''); await page.click('#theme'); const t1 = await page.evaluate(() => document.documentElement.dataset.theme); await page.click('#theme'); const t2 = await page.evaluate(() => document.documentElement.dataset.theme); check('theme toggle', t1 && t2 && t1 !== t2, t1 + '/' + t2); });
+  await step('filter', async () => { await open(''); await page.click('.chip[data-cat=convert]'); const vis = await page.$$eval('.tools-grid li:not([hidden])', l => l.length); check('category filter', vis === 3, String(vis)); });
   await step('account', async () => {
     await open('account'); await page.fill('#auth [name=email]', 'test@example.com'); await page.fill('#auth [name=password]', 'password123'); await page.click('button[value=signup]');
     await page.waitForSelector('#profile:not([hidden])'); check('signup', true);
@@ -85,8 +99,8 @@ async function sample(name, pages, rotate = 0) {
   await step('search', async () => { await page.fill('#q', 'compress'); check('search', (await page.$$('#q-results li')).length > 0); });
   await page.screenshot({ path: '/tmp/home.png' });
   await page.setViewportSize({ width: 375, height: 800 });
-  for (const s of ['', 'compress-pdf', 'invoice-generator', 'blog/how-to-redact-pdf-safely']) { await open(s); check('mobile no overflow /' + s, await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)); }
-  await open('compress-pdf'); await page.screenshot({ path: '/tmp/mobile.png' });
+  for (const s of ['', 'compress-pdf', 'invoice-generator', 'resize-image', 'about', 'privacy-policy', 'blog/how-to-redact-pdf-safely']) { await open(s); check('mobile no overflow /' + s, await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)); }
+  await open(''); await page.screenshot({ path: '/tmp/mobile-home.png' }); await open('compress-pdf'); await page.screenshot({ path: '/tmp/mobile.png' });
   check('no external requests', !external.length, external.slice(0, 3).join(' '));
   check('no non-API uploads', !uploads.length);
   check('no console errors', !errors.length, [...new Set(errors)].slice(0, 5).join(' | '));
