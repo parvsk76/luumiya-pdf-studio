@@ -92,8 +92,14 @@ NAV = f"""<input type="checkbox" id="navcb" aria-label="Toggle menu"><label clas
 <button type="button" class="icon-btn" id="theme" aria-label="Switch light or dark mode"><svg class="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg class="moon" viewBox="0 0 24 24"><path d="M21 13A9 9 0 1 1 11 3a7 7 0 0 0 10 10z"/></svg></button></nav>"""
 
 def net_cards():
-    items = "".join(f'<li><a class="ncard" href="{esc(n["url"])}" style="--c1:{esc(n["c1"])};--c2:{esc(n["c2"])}"><span class="nic">{net_svg(n["icon"])}</span>'
-                    f'<span class="nbody"><small>{esc(n["tag"])}</small><b>{esc(n["name"])}</b><span>{esc(n["desc"])}</span><em>Visit site <i aria-hidden="true">→</i></em></span></a></li>' for n in CFG.get("network", []))
+    items = ""
+    for n in CFG.get("network", []):
+        img = n.get("img") or f'/img/net-{n["icon"]}.jpg'
+        host = re.sub(r"^https?://|/$", "", n["url"])
+        items += (f'<li><a class="ncard" href="{esc(n["url"])}" target="_blank" rel="noopener" style="--c1:{esc(n["c1"])};--c2:{esc(n["c2"])}">'
+                  f'<span class="nshot"><img src="{esc(img)}" width="640" height="360" loading="lazy" decoding="async" alt="Preview of the {esc(n["name"])} home page"><span class="next">External site <i aria-hidden="true">↗</i></span></span>'
+                  f'<span class="nic">{net_svg(n["icon"])}</span>'
+                  f'<span class="nbody"><small>{esc(n["tag"])} · {esc(host)}</small><b>{esc(n["name"])}</b><span>{esc(n["desc"])}</span><em>Visit {esc(host)} <i aria-hidden="true">↗</i><span class="sr"> (separate website, opens in a new tab)</span></em></span></a></li>')
     return f'<ul class="net-grid">{items}</ul>' if items else ""
 
 def net_strip():
@@ -107,7 +113,7 @@ def footer():
     co = "".join(f'<li><a href="{h}">{n}</a></li>' for h, n in [("/about", "About"), ("/contact", "Contact"), ("/privacy-policy", "Privacy Policy"), ("/terms", "Terms of Service"), ("/disclaimer", "Disclaimer"), ("/faq", "FAQ"), ("/editorial-policy", "Editorial policy"), ("/blog", "All guides"), ("/sitemap", "Sitemap")])
     if ADS:
         co += '<li><button type="button" class="linkish" data-consent>Ad choices</button></li>'
-    nl = "".join(f'<li><a href="{esc(n["url"])}">{esc(n["name"])}</a></li>' for n in CFG.get("network", []))
+    nl = "".join(f'<li><a href="{esc(n["url"])}" target="_blank" rel="noopener">{esc(n["name"])} <span aria-hidden="true">↗</span><span class="sr"> (separate website, opens in a new tab)</span></a></li>' for n in CFG.get("network", []))
     nl_col = f'<div><h2>Luumiya network</h2><ul>{nl}</ul></div>' if nl else ""
     return f"""<footer class="bottom"><div class="wrap"><div class="fgrid">
 <div><a class="logo" href="/">{logo_svg("lg2")}<span>Luumiya</span></a><p>Free PDF and document tools that run inside your browser. Your files are not uploaded.</p></div>
@@ -348,7 +354,7 @@ def build():
     gc, gs, gi = ("https://accounts.google.com/gsi/client", "https://accounts.google.com/gsi/style", "https://*.googleusercontent.com") if CFG.get("google_client_id") else ("", "", "")
     g = "https://accounts.google.com/gsi/" if CFG.get("google_client_id") else ""
     if not ADS:  # AdSense loads from many domains, so the strict policy applies only while ads are off
-        headers.insert(1, f"  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' {gc}; style-src 'self' 'unsafe-inline' {gs}; img-src 'self' data: blob: {gi}; font-src 'self' data:; connect-src 'self' {g}; frame-src {g or chr(39)+'none'+chr(39)}; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'")
+        headers.insert(1, f"  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' {gc} https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline' {gs}; img-src 'self' data: blob: {gi}; font-src 'self' data:; connect-src 'self' {g} https://cloudflareinsights.com; frame-src {g or chr(39)+'none'+chr(39)}; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'")
     (DIST / "_headers").write_text("\n".join(headers) + "\n")
     if ADS:
         (DIST / "ads.txt").write_text(f"google.com, {CFG['adsense_client'].replace('ca-', '')}, DIRECT, f08c47fec0942fa0\n")

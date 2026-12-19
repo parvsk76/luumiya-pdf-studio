@@ -71,6 +71,17 @@ const b64u = b => Buffer.from(b).toString('base64url');
     check('word keeps table, page size and bold', /<w:tbl>/.test(xml) && /w:pgSz w:w="11900" w:h="16840"/.test(xml) && /<w:b\/>/.test(xml), (xml.match(/<w:pgSz[^>]*>/) || [''])[0]);
     check('word from text pdf', /Quarterly report heading/.test(t) && /normal text based PDF/.test(t), t.slice(0, 80).replace(/\n/g, ' | '));
   });
+  await step('word coloured table pdf', async () => {
+    const pp = await browser.newPage(); await pp.setContent('<body style="font-family:Arial"><div style="background:#1a365d;color:#fff;padding:14px;font-size:20px">CERTIFICATE HEADER</div><table style="border-collapse:collapse;width:100%;margin-top:10px"><tr><td style="background:#eef3f8;border:1px solid #9bb;padding:6px"><b>Label</b></td><td style="border:1px solid #9bb;padding:6px">Value one</td></tr><tr><td style="background:#eef3f8;border:1px solid #9bb;padding:6px"><b>Other</b></td><td style="border:1px solid #9bb;padding:6px">Value two</td></tr></table><h3 style="color:#1a365d;border-bottom:2px solid #1a365d">Section heading</h3></body>');
+    const cpdf = path.join(tmp, 'colour.pdf'); fs.writeFileSync(cpdf, await pp.pdf({ format: 'A4', printBackground: true })); await pp.close();
+    await page.goto(B + '/pdf-to-word', { waitUntil: 'networkidle' }); await page.setInputFiles('.drop input', cpdf); await page.waitForSelector('text=1 page');
+    await page.getByRole('button', { name: 'Convert to Word', exact: true }).click(); await page.waitForSelector('#app a.btn', { timeout: 120000 });
+    const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#app a.btn')]); const f = path.join(tmp, 'c.docx'); await dl.saveAs(f);
+    const xml = execFileSync('python3', ['-c', 'import zipfile,sys;print(zipfile.ZipFile(sys.argv[1]).read("word/document.xml").decode())', f]).toString();
+    check('word keeps cell shading', /w:fill="1A365D"/i.test(xml) && /w:fill="EEF3F8"/i.test(xml), (xml.match(/w:fill="[0-9A-F]+"/gi) || []).slice(0, 4).join(','));
+    check('word keeps white text on dark cell', /<w:color w:val="FFFFFF"\/>/i.test(xml));
+    check('word keeps cell borders and a rule', /<w:tcBorders><w:top w:val="single"/.test(xml) && /<w:bottom w:val="single" w:sz="\d+" w:space="0" w:color="1A365D"/i.test(xml));
+  });
   await step('ocr', async () => {
     const png = await page.evaluate(() => { const c = document.createElement('canvas'); c.width = 1200; c.height = 400; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 1200, 400); x.fillStyle = '#000'; x.font = '56px sans-serif'; x.fillText('Invoice total is 4500 rupees', 60, 150); x.fillText('Thank you for shopping', 60, 260); return c.toDataURL('image/png').split(',')[1]; });
     const f = path.join(tmp, 'scan.png'); fs.writeFileSync(f, Buffer.from(png, 'base64'));

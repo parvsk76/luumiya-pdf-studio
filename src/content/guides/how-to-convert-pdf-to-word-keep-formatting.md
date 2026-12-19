@@ -32,7 +32,7 @@ For a scanned PDF, there is no text at all, only a photograph of the page. The c
 
 **Hindi letters are broken apart.** Some Hindi PDFs store matras and half letters as separate pieces. Use OCR mode with Hindi + English, and proofread the result.
 
-**The text is in a different colour.** Text colours are not carried over. Select the text and set the colour in Word.
+**Something looks different from the PDF.** Text colours, shaded table cells, borders, lines and pictures are carried over. Gradients, round or slanted shapes and text that sits on top of a picture are not, so check those parts and fix them in Word.
 
 **A picture is missing.** Large background images that cover the whole page are left out on purpose, because they would hide the text. Small and medium pictures are kept.
 

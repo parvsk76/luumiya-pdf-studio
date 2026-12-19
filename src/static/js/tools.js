@@ -375,7 +375,8 @@ async function pdfRuns(page, lib, vp, extractImages) {
       }
     }
   }
-  return { runs, imgs };
+  let shapes = null; if (extractImages && ops) { try { shapes = pdfShapes(ops, lib, vp); } catch (e) { console.warn('shapes skipped', e.message); } }
+  return { runs, imgs, shapes };
 }
 async function imageToPng(o, maxSide) {
   if (!o) return null; let src, w, h2;
@@ -395,6 +396,155 @@ async function imageToPng(o, maxSide) {
   return { buf: await blob.arrayBuffer(), w: c2.width, h: c2.height };
 }
 
+/* ---- vector shapes: cell fills, borders and rules ---- */
+const hex2 = (r, g, b) => [r, g, b].map(v => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('').toUpperCase();
+function pdfShapes(ops, lib, vp) {
+  const O = lib.OPS, fills = [], N = ops.fnArray.length; if (N > 60000) return { fills };
+  const mul = (m, n) => [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]];
+  let ctm = [1, 0, 0, 1, 0, 0], fc = '000000', sc = '000000', lw = 1, sub = []; const stack = [];
+  const pt = (x, y) => vp.convertToViewportPoint(ctm[0] * x + ctm[2] * y + ctm[4], ctm[1] * x + ctm[3] * y + ctm[5]);
+  const addPath = a => {
+    if (!a || !a[0] || !a[1]) return; const pops = a[0], co = a[1]; let ci = 0, cur = null;
+    const end = () => { if (cur && cur.length) sub.push(cur); cur = null; };
+    for (const op of pops) {
+      if (op === O.moveTo) { end(); cur = [pt(co[ci], co[ci + 1])]; ci += 2; }
+      else if (op === O.lineTo) { if (!cur) cur = []; cur.push(pt(co[ci], co[ci + 1])); ci += 2; }
+      else if (op === O.curveTo) { if (cur) { cur.curve = true; cur.push(pt(co[ci + 4], co[ci + 5])); } ci += 6; }
+      else if (op === O.curveTo2 || op === O.curveTo3) { if (cur) { cur.curve = true; cur.push(pt(co[ci + 2], co[ci + 3])); } ci += 4; }
+      else if (op === O.closePath) { if (cur) cur.closed = true; }
+      else if (op === O.rectangle) { end(); const x = co[ci], y = co[ci + 1], w = co[ci + 2], hh = co[ci + 3]; ci += 4; sub.push(Object.assign([pt(x, y), pt(x + w, y), pt(x + w, y + hh), pt(x, y + hh)], { rect: true })); }
+    }
+    end();
+  };
+  const paint = (fill, stroke) => {
+    for (const p of sub) {
+      if (p.curve || p.length < 2) continue;
+      const xs = p.map(q => q[0]), ys = p.map(q => q[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+      if (!p.every(q => (Math.abs(q[0] - x0) < 0.4 || Math.abs(q[0] - x1) < 0.4) && (Math.abs(q[1] - y0) < 0.4 || Math.abs(q[1] - y1) < 0.4))) continue;
+      const isRect = p.length >= 4 && x1 - x0 > 0.05 && y1 - y0 > 0.05, sw = Math.max(0.3, lw * Math.hypot(ctm[0], ctm[1]) * vp.scale);
+      if (fill && isRect && fills.length < 4000) fills.push({ x: x0, y: y0, w: x1 - x0, h: y1 - y0, c: fc });
+      if (stroke && fills.length < 4000) {
+        if (isRect) { fills.push({ x: x0, y: y0 - sw / 2, w: x1 - x0, h: sw, c: sc, line: 1 }, { x: x0, y: y1 - sw / 2, w: x1 - x0, h: sw, c: sc, line: 1 }, { x: x0 - sw / 2, y: y0, w: sw, h: y1 - y0, c: sc, line: 1 }, { x: x1 - sw / 2, y: y0, w: sw, h: y1 - y0, c: sc, line: 1 }); }
+        else if (p.length === 2) { if (Math.abs(y1 - y0) < 0.4) fills.push({ x: x0, y: (y0 + y1) / 2 - sw / 2, w: x1 - x0, h: sw, c: sc, line: 1 }); else if (Math.abs(x1 - x0) < 0.4) fills.push({ x: (x0 + x1) / 2 - sw / 2, y: y0, w: sw, h: y1 - y0, c: sc, line: 1 }); }
+      }
+    }
+    sub = [];
+  };
+  for (let k = 0; k < N; k++) {
+    const fn = ops.fnArray[k], a = ops.argsArray[k];
+    if (fn === O.save) stack.push([ctm.slice(), fc, sc, lw]);
+    else if (fn === O.restore) { const s = stack.pop(); if (s) [ctm, fc, sc, lw] = s; }
+    else if (fn === O.transform) ctm = mul(ctm, a);
+    else if (fn === O.paintFormXObjectBegin) { stack.push([ctm.slice(), fc, sc, lw]); if (a && a[0]) ctm = mul(ctm, a[0]); }
+    else if (fn === O.paintFormXObjectEnd) { const s = stack.pop(); if (s) [ctm, fc, sc, lw] = s; }
+    else if (fn === O.setFillRGBColor) fc = hex2(a[0], a[1], a[2]);
+    else if (fn === O.setStrokeRGBColor) sc = hex2(a[0], a[1], a[2]);
+    else if (fn === O.setLineWidth) lw = a[0];
+    else if (fn === O.constructPath) addPath(a);
+    else if (fn === O.fill || fn === O.eoFill) paint(true, false);
+    else if (fn === O.stroke || fn === O.closeStroke) paint(false, true);
+    else if (fn === O.fillStroke || fn === O.eoFillStroke || fn === O.closeFillStroke || fn === O.closeEOFillStroke) paint(true, true);
+    else if (fn === O.endPath || fn === O.clip || fn === O.eoClip) sub = [];
+  }
+  return { fills };
+}
+
+/* paint each text run with the colour it is drawn in (sampled from a render of the page) */
+function colourRuns(runs, canvas, sc) {
+  let d; const W = canvas.width, H = canvas.height; try { d = canvas.getContext('2d').getImageData(0, 0, W, H).data; } catch { return; }
+  const dist = (a, b) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]);
+  for (const r of runs) {
+    if (!r.s.trim()) continue;
+    const x0 = Math.max(0, Math.floor(r.x * sc)), x1 = Math.min(W, Math.ceil((r.x + r.w) * sc)), y0 = Math.max(0, Math.floor((r.y - r.fs * 0.85) * sc)), y1 = Math.min(H, Math.ceil((r.y + r.fs * 0.2) * sc));
+    if (x1 - x0 < 2 || y1 - y0 < 2) continue;
+    const cnt = new Map(), step = Math.max(1, Math.floor((x1 - x0) / 40));
+    for (const y of [y0, y1 - 1]) for (let x = x0; x < x1; x += step) { const i = (y * W + x) * 4, k = (d[i] >> 4) << 8 | (d[i + 1] >> 4) << 4 | (d[i + 2] >> 4); cnt.set(k, (cnt.get(k) || 0) + 1); }
+    let bk = 0, bm = 0; for (const [k, v] of cnt) if (v > bm) { bm = v; bk = k; }
+    const bg = [((bk >> 8) & 15) * 17, ((bk >> 4) & 15) * 17, (bk & 15) * 17], far = [];
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const i = (y * W + x) * 4, p = [d[i], d[i + 1], d[i + 2]], ds = dist(p, bg); if (ds > 150) far.push([ds, p]); }
+    if (far.length < 3) continue;
+    far.sort((a, b) => b[0] - a[0]); const top = far.slice(0, Math.max(3, Math.ceil(far.length * 0.12))), m = [0, 1, 2].map(j => top.reduce((s, q) => s + q[1][j], 0) / top.length);
+    if (dist(m, [0, 0, 0]) < 90) continue;
+    r.c = hex2(m[0], m[1], m[2]);
+  }
+}
+
+/* tables drawn with filled rectangles (cells) and thin rectangles / lines (borders, rules): rebuild the cell grid from them */
+function rectTables(sh, runs, imgs, W, H) {
+  const all = sh.fills; if (!all.length || all.length > 3000) return null;
+  const THIN = 3.4, inside = (a, b, t = 1.2) => a.x >= b.x - t && a.y >= b.y - t && a.x + a.w <= b.x + b.w + t && a.y + a.h <= b.y + b.h + t;
+  const thin = all.filter(r => Math.min(r.w, r.h) <= THIN && Math.max(r.w, r.h) >= 8 && r.c !== 'FFFFFF');
+  let blocks = all.filter(r => Math.min(r.w, r.h) > THIN && !r.line && r.w * r.h < 0.85 * W * H && !(r.w > 0.96 * W && r.h > 0.9 * H));
+  blocks.sort((a, b) => b.w * b.h - a.w * a.h);
+  const kept = []; for (const b of blocks) if (!kept.some(k => k.c === b.c && inside(b, k))) kept.push(b);
+  blocks = kept.filter(b => kept.filter(o => o !== b && inside(o, b) && o.c !== b.c).length < 1);
+  const els = [...blocks.map(b => ({ ...b, k: 'b' })), ...thin.map(t => ({ ...t, src: t, k: t.w >= t.h ? 'h' : 'v' }))];
+  if (!els.length || els.length > 1500) return null;
+  const par = els.map((_, i) => i), find = i => par[i] === i ? i : (par[i] = find(par[i]));
+  for (let i = 0; i < els.length; i++) for (let j = i + 1; j < els.length; j++) {
+    const a = els[i], b = els[j], gx = Math.max(a.x, b.x) - Math.min(a.x + a.w, b.x + b.w), gy = Math.max(a.y, b.y) - Math.min(a.y + a.h, b.y + b.h);
+    if (gx <= THIN && gy <= THIN) par[find(i)] = find(j);
+  }
+  const comps = {}; els.forEach((e, i) => (comps[find(i)] ||= []).push(e));
+  const usedRuns = new Set(), usedImgs = new Set(), items = [], usedThin = new Set(), tableBoxes = [];
+  const clusterEdges = vals => { vals.sort((a, b) => a - b); const out = []; for (const v of vals) { const l = out.at(-1); if (l && v - l.max <= 4.6) { l.max = v; l.sum += v; l.n++; } else out.push({ max: v, sum: v, n: 1 }); } return out.map(g => g.sum / g.n); };
+  const nearest = (arr, v) => { let bi = 0; for (let i = 1; i < arr.length; i++) if (Math.abs(arr[i] - v) < Math.abs(arr[bi] - v)) bi = i; return bi; };
+  for (const comp of Object.values(comps)) {
+    const bls = comp.filter(e => e.k === 'b'), hls = comp.filter(e => e.k === 'h'), vls = comp.filter(e => e.k === 'v');
+    const enclosed = bls.length > 0 || (hls.length >= 2 && vls.length >= 2); if (!enclosed) continue;
+    const xr = [...vls.map(v => v.x + v.w / 2), ...bls.flatMap(b => [b.x, b.x + b.w]), ...hls.flatMap(l => [l.x, l.x + l.w])], yr = [...hls.map(l => l.y + l.h / 2), ...bls.flatMap(b => [b.y, b.y + b.h]), ...vls.flatMap(v => [v.y, v.y + v.h])];
+    const xs = clusterEdges(xr), ys = clusterEdges(yr), R = ys.length - 1, C = xs.length - 1;
+    if (C < 1 || R < 1 || R * C > 600) continue;
+    const owner = (r, c) => { const px = (xs[c] + xs[c + 1]) / 2, py = (ys[r] + ys[r + 1]) / 2; let best = null; for (const b of bls) if (px >= b.x && px <= b.x + b.w && py >= b.y && py <= b.y + b.h && (!best || b.w * b.h < best.w * best.h)) best = b; return best; };
+    const own = Array.from({ length: R }, (_, r) => Array.from({ length: C }, (_, c) => owner(r, c)));
+    const vsep = (r, c) => { /* line between column c-1 and c in row r */
+      if (c <= 0 || c >= C) return true; if (own[r][c - 1] !== own[r][c]) return true;
+      for (const v of vls) if (nearest(xs, v.x + v.w / 2) === c && Math.min(v.y + v.h, ys[r + 1]) - Math.max(v.y, ys[r]) >= 0.5 * (ys[r + 1] - ys[r])) return true; return false;
+    };
+    const hsep = (r, c) => {
+      if (r <= 0 || r >= R) return true; if (own[r - 1][c] !== own[r][c]) return true;
+      for (const l of hls) if (nearest(ys, l.y + l.h / 2) === r && Math.min(l.x + l.w, xs[c + 1]) - Math.max(l.x, xs[c]) >= 0.5 * (xs[c + 1] - xs[c])) return true; return false;
+    };
+    const gp = Array.from({ length: R * C }, (_, i) => i), gf = i => gp[i] === i ? i : (gp[i] = gf(gp[i]));
+    for (let r = 0; r < R; r++) for (let c = 0; c < C; c++) { if (c + 1 < C && !vsep(r, c + 1)) gp[gf(r * C + c)] = gf(r * C + c + 1); if (r + 1 < R && !hsep(r + 1, c)) gp[gf(r * C + c)] = gf((r + 1) * C + c); }
+    const groups = {}; for (let r = 0; r < R; r++) for (let c = 0; c < C; c++) (groups[gf(r * C + c)] ||= []).push([r, c]);
+    const occ = Array.from({ length: R }, () => new Array(C).fill(null)), placed = [];
+    for (const g of Object.values(groups)) {
+      const r0 = Math.min(...g.map(q => q[0])), r1 = Math.max(...g.map(q => q[0])) + 1, c0 = Math.min(...g.map(q => q[1])), c1 = Math.max(...g.map(q => q[1])) + 1;
+      const parts = (r1 - r0) * (c1 - c0) === g.length ? [[r0, r1, c0, c1]] : g.map(q => [q[0], q[0] + 1, q[1], q[1] + 1]);
+      for (const [a0, a1, b0, b1] of parts) {
+        const ow = own[a0][b0], cell = { x: xs[b0], y: ys[a0], w: xs[b1] - xs[b0], h: ys[a1] - ys[a0], c: ow ? ow.c : null }, o = { cell, c0: b0, c1: b1, r0: a0, r1: a1 };
+        for (let r = a0; r < a1; r++) for (let c = b0; c < b1; c++) occ[r][c] = o; placed.push(o);
+      }
+    }
+    const cr = new Map(), ci = new Map(); placed.forEach(o => { cr.set(o.cell, []); ci.set(o.cell, []); });
+    const cellOf = (px, py) => { let best = null; for (const o of placed) { const c = o.cell; if (px >= c.x - 0.5 && px <= c.x + c.w + 0.5 && py >= c.y - 0.5 && py <= c.y + c.h + 0.5 && (!best || c.w * c.h < best.w * best.h)) best = c; } return best; };
+    let nText = 0, nImg = 0; const myRuns = [], myImgs = [];
+    for (const r of runs) { const c = cellOf(r.x + r.w / 2, r.y - 0.3 * r.fs); if (c) { cr.get(c).push(r); myRuns.push(r); nText++; } }
+    for (const im of imgs) { const c = cellOf(im.x + im.w / 2, im.y + im.h / 2); if (c) { ci.get(c).push(im); myImgs.push(im); nImg++; } }
+    const bx = xs[0], bxr = xs[C], by = ys[0], byb = ys[R];
+    if (!nText && !nImg && !(vls.length || hls.length) && !(bxr - bx >= 0.25 * W && byb - by >= 4)) continue;
+    myRuns.forEach(r => usedRuns.add(r)); myImgs.forEach(r => usedImgs.add(r)); tableBoxes.push({ x: bx, y: by, w: bxr - bx, h: byb - by });
+    const edge = (o, side) => {
+      const c = o.cell; let best = null;
+      for (const t of thin) {
+        const horiz = t.w >= t.h; if (horiz !== (side === 'top' || side === 'bottom')) continue;
+        if (horiz) { const yc = t.y + t.h / 2, ey = side === 'top' ? c.y : c.y + c.h, ov = Math.min(t.x + t.w, c.x + c.w) - Math.max(t.x, c.x); if (Math.abs(yc - ey) <= THIN && ov >= 0.4 * c.w) { const d = Math.abs(yc - ey); if (!best || t.h > best.t.h + 0.2 || (Math.abs(t.h - best.t.h) <= 0.2 && d < best.d)) best = { t, d }; } }
+        else { const xc = t.x + t.w / 2, ex = side === 'left' ? c.x : c.x + c.w, ov = Math.min(t.y + t.h, c.y + c.h) - Math.max(t.y, c.y); if (Math.abs(xc - ex) <= THIN && ov >= 0.4 * c.h) { const d = Math.abs(xc - ex); if (!best || t.w > best.t.w + 0.2 || (Math.abs(t.w - best.t.w) <= 0.2 && d < best.d)) best = { t, d }; } }
+      }
+      if (!best) return null; return { c: best.t.c, w: Math.min(best.t.w, best.t.h) };
+    };
+    for (const o of placed) o.b = { top: edge(o, 'top'), left: edge(o, 'left'), bottom: edge(o, 'bottom'), right: edge(o, 'right') };
+    comp.forEach(e => { if (e.k !== 'b') usedThin.add(e.src); });
+    items.push({ t: 'rtbl', top: by, bottom: byb, left: bx, right: bxr, xs, ys, R, C, occ, placed, cr, ci });
+  }
+  /* free-standing horizontal rules: thin rectangles that are not part of a table */
+  const rules = thin.filter(t => !usedThin.has(t) && t.w >= t.h && t.w >= 24 && t.h <= THIN).sort((a, b) => a.y - b.y || a.x - b.x);
+  const rows = []; for (const r of rules) { const g = rows.find(q => Math.abs(q.y - r.y) <= 1.6); if (g) g.segs.push(r); else rows.push({ y: r.y, segs: [r] }); }
+  for (const g of rows) { g.segs.sort((a, b) => a.x - b.x); const h2 = Math.max(...g.segs.map(s => s.h)); items.push({ t: 'rule', top: g.y, bottom: g.y + h2, left: g.segs[0].x, right: g.segs.at(-1).x + g.segs.at(-1).w, segs: g.segs.map(s => ({ x: s.x, w: s.w, c: s.c, sz: Math.max(2, Math.min(24, Math.round(Math.max(s.h, 0.4) * 8))) })) }); }
+  return items.length ? { items, usedRuns, usedImgs } : null;
+}
+
 /* runs -> lines of segments */
 const INDIC = /[\u0900-\u097F]/;
 function clusterRows(runs) {
@@ -412,9 +562,9 @@ function rowToLine(row) {
   for (const r of row.r) {
     const gap = r.x - end, big = gap > Math.max(2.3 * lastFs, 14);
     if (!seg || big) { seg = { x0: r.x, x1: r.x + r.w, runs: [] }; segs.push(seg); }
-    else if (gap > (INDIC.test(r.s) || INDIC.test(seg.runs.at(-1).s) ? 0.3 : 0.1) * Math.min(lastFs, r.fs) && !/\s$/.test(seg.runs.at(-1).s) && !/^\s/.test(r.s)) seg.runs.push({ s: ' ', fs: r.fs, fam: r.fam, b: seg.runs.at(-1).b, i: seg.runs.at(-1).i });
+    else if (gap > (INDIC.test(r.s) || INDIC.test(seg.runs.at(-1).s) ? 0.3 : 0.1) * Math.min(lastFs, r.fs) && !/\s$/.test(seg.runs.at(-1).s) && !/^\s/.test(r.s)) seg.runs.push({ s: ' ', fs: r.fs, fam: r.fam, b: seg.runs.at(-1).b, i: seg.runs.at(-1).i, c: seg.runs.at(-1).c });
     const last = seg.runs.at(-1);
-    if (last && last.fs === r.fs && last.fam === r.fam && last.b === r.b && last.i === r.i) last.s += r.s; else seg.runs.push({ s: r.s, fs: r.fs, fam: r.fam, b: r.b, i: r.i });
+    if (last && last.fs === r.fs && last.fam === r.fam && last.b === r.b && last.i === r.i && last.c === r.c) last.s += r.s; else seg.runs.push({ s: r.s, fs: r.fs, fam: r.fam, b: r.b, i: r.i, c: r.c });
     seg.x1 = Math.max(seg.x1, r.x + r.w); end = r.x + r.w; lastFs = r.fs;
   }
   for (const s of segs) { if (s.runs.length) { s.runs.at(-1).s = s.runs.at(-1).s.replace(/\s+$/, ''); s.runs[0].s = s.runs[0].s.replace(/^\s+/, ''); } s.text = s.runs.map(q => q.s).join(''); }
@@ -442,11 +592,17 @@ function findGutter(rows, L, R) {
   return both >= 5 && full >= 0.5 * both ? gx : null;
 }
 
-function layoutPage(runs, imgs, W, H) {
+function layoutPage(runs, imgs, W, H, shapes) {
+  let rt = null; try { rt = shapes ? rectTables(shapes, runs, imgs, W, H) : null; } catch (e) { console.warn('tables skipped', e); }
+  const fsAll = pct(runs.filter(r => r.s.trim().length > 3).map(r => r.fs), 0.5) || 11;
+    if (rt) { runs = runs.filter(r => !rt.usedRuns.has(r)); imgs = imgs.filter(i => !rt.usedImgs.has(i)); }
   const rows = clusterRows(runs), lines = rows.map(rowToLine).filter(Boolean), body = lines.filter(l => l.chars > 0);
-  const out = { blocks: [], W, H };
-  if (!body.length && !imgs.length) return Object.assign(out, { L: 36, R: W - 36, top: 36 });
-  const L = body.length ? pct(body.map(l => l.x0), 0.03) : 36, R = body.length ? pct(body.map(l => l.x1), 0.97) : W - 36, fsBody = pct(body.filter(l => l.chars > 20).map(l => l.fs), 0.5) || pct(body.map(l => l.fs), 0.5) || 11;
+  const out = { blocks: [], W, H }, floats = rt ? rt.items : [];
+  if (!body.length && !imgs.length && !floats.length) return Object.assign(out, { L: 36, R: W - 36, top: 36 });
+  let L = body.length ? pct(body.map(l => l.x0), 0.03) : 1e9, R = body.length ? pct(body.map(l => l.x1), 0.97) : -1e9;
+  for (const f of floats) { L = Math.min(L, f.left); R = Math.max(R, f.right); }
+  if (L > 1e8) L = 36; if (R < -1e8) R = W - 36;
+  const fsBody = pct(body.filter(l => l.chars > 20).map(l => l.fs), 0.5) || pct(body.map(l => l.fs), 0.5) || fsAll;
   const gx = findGutter(rows, L, R), items = [];
   const regions = [];
   if (gx) {
@@ -463,8 +619,9 @@ function layoutPage(runs, imgs, W, H) {
     } else for (const b of regionBlocks(prep(rg))) items.push(b);
   }
   for (const im of imgs) items.push({ t: 'img', top: im.y, bottom: im.y + im.h, x: im.x, w: im.w, h: im.h, png: im.png, pw: im.pw, ph: im.ph });
-  /* keep column order for regions of the same band: sort only images into the flow by top */
-  const flow = []; const imgsSorted = items.filter(b => b.t === 'img').sort((a, b) => a.top - b.top), rest = items.filter(b => b.t !== 'img');
+  for (const f of floats) { if (f.t === 'rtbl') prepCells(f, fsBody); items.push(f); }
+  /* keep column order for regions of the same band: sort only images, tables and rules into the flow by top */
+  const FL = new Set(['img', 'rtbl', 'rule']), flow = []; const imgsSorted = items.filter(b => FL.has(b.t)).sort((a, b) => a.top - b.top), rest = items.filter(b => !FL.has(b.t));
   for (const b of rest) { while (imgsSorted.length && imgsSorted[0].top <= b.top - 1) flow.push(imgsSorted.shift()); flow.push(b); }
   flow.push(...imgsSorted);
   out.blocks = flow; out.L = L; out.R = R; out.fsBody = fsBody; out.top = Math.min(...flow.map(b => b.top).concat([H]));
@@ -549,17 +706,75 @@ const tw = pt => Math.round(pt * 20);
 function runXml(r) {
   if (r.br) return '<w:r><w:br/></w:r>'; if (r.tab) return '<w:r><w:tab/></w:r>';
   const sz = Math.max(2, Math.round(r.fs * 2)), f = r.fam || 'Arial';
-  return `<w:r><w:rPr><w:rFonts w:ascii="${f}" w:hAnsi="${f}" w:eastAsia="${f}" w:cs="Mangal"/>${r.b ? '<w:b/><w:bCs/>' : ''}${r.i ? '<w:i/><w:iCs/>' : ''}<w:sz w:val="${sz}"/><w:szCs w:val="${sz}"/></w:rPr><w:t xml:space="preserve">${xmlEsc(r.s)}</w:t></w:r>`;
+  return `<w:r><w:rPr><w:rFonts w:ascii="${f}" w:hAnsi="${f}" w:eastAsia="${f}" w:cs="Mangal"/>${r.b ? '<w:b/><w:bCs/>' : ''}${r.i ? '<w:i/><w:iCs/>' : ''}${r.c ? `<w:color w:val="${r.c}"/>` : ''}<w:sz w:val="${sz}"/><w:szCs w:val="${sz}"/></w:rPr><w:t xml:space="preserve">${xmlEsc(r.s)}</w:t></w:r>`;
 }
 const spXml = (before, line) => `<w:spacing w:before="${tw(Math.max(0, before))}" w:after="0"${line ? ` w:line="${tw(line)}" w:lineRule="atLeast"` : ' w:line="240" w:lineRule="auto"'}/>`;
 const capGap = v => Math.min(v, 700);
-const spacerP = gap => gap > 4 ? `<w:p><w:pPr>${spXml(gap - 1, 1)}</w:pPr><w:r><w:rPr><w:sz w:val="2"/></w:rPr></w:r></w:p>` : '';
+const spacerP = gap => gap > 4 ? `<w:p><w:pPr><w:spacing w:before="${tw(Math.max(0, gap - 1))}" w:after="0" w:line="20" w:lineRule="exact"/><w:rPr><w:sz w:val="2"/></w:rPr></w:pPr><w:r><w:rPr><w:sz w:val="2"/></w:rPr></w:r></w:p>` : '';
 const imgXml = (b, L, R, ctx, cursor) => {
   const id = ++ctx.img, rid = 'rIdImg' + id, wmax = R - L, sc = Math.min(1, wmax / b.w), w = b.w * sc, hh = b.h * sc; ctx.media.push({ rid, name: `image${id}.png`, buf: b.png });
   const before = capGap(b.top - cursor), cx = Math.round(w * 12700), cy = Math.round(hh * 12700), centered = Math.abs(b.x + b.w / 2 - (L + R) / 2) < 0.03 * (R - L) && b.x > L + 0.05 * (R - L);
   return `<w:p><w:pPr>${spXml(before, 0)}<w:ind w:left="${centered ? 0 : tw(Math.max(0, Math.min(b.x - L, wmax - w)))}"/>${centered ? '<w:jc w:val="center"/>' : ''}</w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${id}" name="Picture ${id}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="${id}" name="image${id}.png"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${rid}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`;
 };
 const NOBORDER = ['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map(s => `<w:${s} w:val="nil"/>`).join('');
+
+/* content of one cell of a rectangle table */
+function prepCells(tb, fsBody) {
+  for (const o of tb.placed) {
+    const c = o.cell, cr = tb.cr.get(c), ci = tb.ci.get(c), L = c.x + 2, R = c.x + c.w - 2;
+    const lines = clusterRows(cr).map(rowToLine).filter(Boolean).sort((a, b) => a.y - b.y), rg = { L, R, Reff: R, fs: fsBody };
+    let blocks = lines.map(l => paraFrom([l], rg, l.segs.length > 1)); const imgs = ci.map(im => ({ t: 'img', top: im.y, bottom: im.y + im.h, x: im.x, w: im.w, h: im.h, png: im.png, pw: im.pw, ph: im.ph }));
+    let cursor = c.y;
+    if (imgs.length && blocks.length) {
+      const minX = Math.min(...blocks.map(b => b.runs.length ? b.L + b.left : 1e9).filter(v => v < 1e9), 1e9), tx = Math.min(...lines.map(l => l.x0));
+      const left = imgs.filter(im => im.x + im.w <= tx + 3);
+      if (left.length === imgs.length) {
+        const ix1 = Math.max(...imgs.map(im => im.x + im.w)), x1 = Math.max(ix1 + 2, tx - 3), top = Math.min(...imgs.map(im => im.top), ...blocks.map(b => b.top)), bottom = Math.max(...imgs.map(im => im.bottom), ...blocks.map(b => b.bottom));
+        const rg2 = { L: x1, R, Reff: R, fs: fsBody }; blocks = lines.map(l => paraFrom([l], rg2, l.segs.length > 1));
+        blocks = [{ t: 'cols', top, bottom, cols: [{ x0: L, x1, blocks: imgs, pad: 0, cursor: c.y }, { x0: x1, x1: R, blocks, pad: 0, cursor: c.y }] }];
+        void minX;
+      } else blocks = [...imgs, ...blocks].sort((a, b) => a.top - b.top);
+    } else if (imgs.length) blocks = imgs;
+    o.blocks = blocks; o.L = L; o.R = R; o.hasImg = imgs.length > 0;
+    if (!blocks.length) { o.v = 'top'; o.cursor = c.y; continue; }
+    const first = blocks[0], last = blocks.at(-1), above = first.top - c.y, below = c.y + c.h - last.bottom;
+    o.need = blocks.reduce((n, b) => n + (b.t === 'p' ? Math.max(b.pitch || 0, 1.17 * b.fs) * Math.max(1, b.runs.filter(r => r.br).length + 1) : (b.bottom - b.top)), 0);
+    if (Math.abs(above - below) <= 0.28 * c.h + 1.5) { o.v = 'center'; const lh = first.t === 'p' ? Math.max(first.pitch || 0, 1.17 * first.fs) : 0; o.cursor = first.t === 'p' ? first.top + 0.8 * first.fs - 0.8 * lh : first.top; }
+    else { o.v = 'top'; o.cursor = c.y; }
+  }
+}
+const bdrXml = (name, b) => b ? `<w:${name} w:val="single" w:sz="${Math.max(2, Math.min(36, Math.round(b.w * 8)))}" w:space="0" w:color="${b.c}"/>` : `<w:${name} w:val="nil"/>`;
+const EMPTYP = '<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/><w:rPr><w:sz w:val="2"/></w:rPr></w:pPr><w:r><w:rPr><w:sz w:val="2"/></w:rPr></w:r></w:p>';
+function rtblXml(b, L, ctx) {
+  const widths = b.xs.slice(1).map((x, i) => x - b.xs[i]), tot = b.right - b.left;
+  let xml = `<w:tbl><w:tblPr><w:tblW w:w="${tw(tot)}" w:type="dxa"/><w:tblInd w:w="${tw(b.left - L)}" w:type="dxa"/><w:tblBorders>${NOBORDER}</w:tblBorders><w:tblLayout w:type="fixed"/><w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>${widths.map(w => `<w:gridCol w:w="${tw(w)}"/>`).join('')}</w:tblGrid>`;
+  for (let r = 0; r < b.R; r++) {
+    const rh = b.ys[r + 1] - b.ys[r], rowCells = []; let q = 0, needMax = 0, imgRow = false, spanRow = false;
+    while (q < b.C) {
+      const o = b.occ[r][q];
+      if (!o) { let e = q; while (e < b.C && !b.occ[r][e]) e++; rowCells.push(`<w:tc><w:tcPr><w:tcW w:w="${tw(b.xs[e] - b.xs[q])}" w:type="dxa"/>${e - q > 1 ? `<w:gridSpan w:val="${e - q}"/>` : ''}<w:tcBorders>${['top', 'left', 'bottom', 'right'].map(n => `<w:${n} w:val="nil"/>`).join('')}</w:tcBorders></w:tcPr>${EMPTYP}</w:tc>`); q = e; continue; }
+      const span = o.c1 - o.c0, wd = b.xs[o.c1] - b.xs[o.c0], first = r === o.r0, c = o.cell;
+      const shd = c.c && c.c !== 'FFFFFF' ? `<w:shd w:val="clear" w:color="auto" w:fill="${c.c}"/>` : '';
+      const vm = o.r1 - o.r0 > 1 ? (first ? '<w:vMerge w:val="restart"/>' : '<w:vMerge/>') : '';
+      const bd = `<w:tcBorders>${bdrXml('top', o.b.top)}${bdrXml('left', o.b.left)}${bdrXml('bottom', o.b.bottom)}${bdrXml('right', o.b.right)}</w:tcBorders>`;
+      let inner = EMPTYP;
+      if (first) { const x = o.blocks.length ? renderBlocks(o.blocks, o.cursor, o.L, o.R, ctx) : ''; if (x) inner = x; if (o.blocks.length && !/<\/w:p>$/.test(x)) inner = x + EMPTYP; needMax = Math.max(needMax, o.r1 - o.r0 > 1 ? 0 : o.need || 0); if (o.hasImg) imgRow = true; }
+      if (o.r1 - o.r0 > 1) spanRow = true;
+      rowCells.push(`<w:tc><w:tcPr><w:tcW w:w="${tw(wd)}" w:type="dxa"/>${span > 1 ? `<w:gridSpan w:val="${span}"/>` : ''}${vm}${bd}${shd}<w:tcMar><w:top w:w="0" w:type="dxa"/><w:left w:w="${tw(2)}" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="${tw(2)}" w:type="dxa"/></w:tcMar><w:vAlign w:val="${o.v === 'center' ? 'center' : 'top'}"/></w:tcPr>${inner}</w:tc>`);
+      q = o.c1;
+    }
+    const exact = !imgRow && !spanRow && needMax * 1.12 + 1 <= rh;
+    xml += `<w:tr><w:trPr><w:cantSplit/><w:trHeight w:val="${tw(rh)}" w:hRule="${exact ? 'exact' : 'atLeast'}"/></w:trPr>${rowCells.join('')}</w:tr>`;
+  }
+  return xml + '</w:tbl>';
+}
+function ruleXml(b, L) {
+  const cols = []; let x = b.left; const cells = [];
+  for (const s of b.segs) { if (s.x - x > 0.5) { cols.push(s.x - x); cells.push(null); } cols.push(s.w); cells.push(s); x = s.x + s.w; }
+  let xml = `<w:tbl><w:tblPr><w:tblW w:w="${tw(b.right - b.left)}" w:type="dxa"/><w:tblInd w:w="${tw(b.left - L)}" w:type="dxa"/><w:tblBorders>${NOBORDER}</w:tblBorders><w:tblLayout w:type="fixed"/><w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>${cols.map(w => `<w:gridCol w:w="${tw(w)}"/>`).join('')}</w:tblGrid><w:tr><w:trPr><w:trHeight w:val="20" w:hRule="exact"/></w:trPr>`;
+  cells.forEach((s, i) => { xml += `<w:tc><w:tcPr><w:tcW w:w="${tw(cols[i])}" w:type="dxa"/><w:tcBorders><w:top w:val="nil"/><w:left w:val="nil"/><w:right w:val="nil"/>${s ? `<w:bottom w:val="single" w:sz="${s.sz}" w:space="0" w:color="${s.c}"/>` : '<w:bottom w:val="nil"/>'}</w:tcBorders></w:tcPr>${EMPTYP}</w:tc>`; });
+  return xml + '</w:tr></w:tbl>';
+}
 function renderBlocks(blocks, cursor, L, R, ctx) {
   let xml = '';
   for (const b of blocks) {
@@ -584,16 +799,19 @@ function renderBlocks(blocks, cursor, L, R, ctx) {
         xml += '</w:tr>';
       }
       xml += '</w:tbl>';
+    } else if (b.t === 'rtbl' || b.t === 'rule') {
+      if (/<\/w:tbl>$/.test(xml)) xml += EMPTYP;
+      xml += spacerP(capGap(b.top - cursor)); xml += b.t === 'rtbl' ? rtblXml(b, L, ctx) : ruleXml(b, L);
     } else if (b.t === 'cols') {
       xml += spacerP(capGap(b.top - cursor));
       const tot = b.cols.reduce((a, c) => a + (c.x1 - c.x0), 0);
       xml += `<w:tbl><w:tblPr><w:tblW w:w="${tw(tot)}" w:type="dxa"/><w:tblInd w:w="${tw(b.cols[0].x0 - L)}" w:type="dxa"/><w:tblBorders>${NOBORDER}</w:tblBorders><w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>${b.cols.map(c => `<w:gridCol w:w="${tw(c.x1 - c.x0)}"/>`).join('')}</w:tblGrid><w:tr>`;
-      for (const c of b.cols) { const inner = renderBlocks(c.blocks, c.blocks.length ? c.blocks[0].top : 0, c.x0, c.x1, ctx); xml += `<w:tc><w:tcPr><w:tcW w:w="${tw(c.x1 - c.x0)}" w:type="dxa"/>${c.pad ? `<w:tcMar><w:right w:w="${tw(c.pad)}" w:type="dxa"/></w:tcMar>` : ''}</w:tcPr>${inner || `<w:p><w:pPr>${spXml(0, 0)}</w:pPr></w:p>`}</w:tc>`; }
+      for (const c of b.cols) { const inner = renderBlocks(c.blocks, c.cursor != null ? c.cursor : c.blocks.length ? c.blocks[0].top : 0, c.x0, c.x1, ctx); xml += `<w:tc><w:tcPr><w:tcW w:w="${tw(c.x1 - c.x0)}" w:type="dxa"/>${c.pad ? `<w:tcMar><w:right w:w="${tw(c.pad)}" w:type="dxa"/></w:tcMar>` : ''}</w:tcPr>${inner || `<w:p><w:pPr>${spXml(0, 0)}</w:pPr></w:p>`}</w:tc>`; }
       xml += '</w:tr></w:tbl>';
     } else xml += imgXml(b, L, R, ctx, cursor);
     cursor = b.bottom;
   }
-  if (/<\/w:tbl>$/.test(xml)) xml += `<w:p><w:pPr>${spXml(0, 1)}</w:pPr><w:r><w:rPr><w:sz w:val="2"/></w:rPr></w:r></w:p>`;
+  if (/<\/w:tbl>$/.test(xml)) xml += `<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/><w:rPr><w:sz w:val="2"/></w:rPr></w:pPr><w:r><w:rPr><w:sz w:val="2"/></w:rPr></w:r></w:p>`;
   return xml;
 }
 function docxPage(pg, ctx) {
@@ -616,9 +834,10 @@ async function buildLayoutDocx(pages, sections) {
     body += x;
   });
   const lastPg = pages.at(-1), zip = new JSZip();
-  zip.file('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>');
+  zip.file('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/></Types>');
   zip.file('_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>');
-  zip.file('word/_rels/document.xml.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' + ctx.media.map(m => `<Relationship Id="${m.rid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/${m.name}"/>`).join('') + '</Relationships>');
+  zip.file('word/_rels/document.xml.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rIdSet" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>' + ctx.media.map(m => `<Relationship Id="${m.rid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/${m.name}"/>`).join('') + '</Relationships>');
+  zip.file('word/settings.xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>');
   ctx.media.forEach(m => zip.file('word/media/' + m.name, m.buf));
   zip.file('word/styles.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:eastAsia="Arial" w:cs="Mangal"/><w:sz w:val="22"/><w:szCs w:val="22"/><w:lang w:val="en-IN" w:bidi="hi-IN"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style></w:styles>`);
   zip.file('word/document.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ${NS}><w:body>${body}${sect(lastPg)}</w:body></w:document>`);
@@ -640,9 +859,12 @@ async function ocrRuns(canvas, scale, lang, label) {
 async function layoutForPage(doc, n, mode, lang, label, lib) {
   const page = await doc.getPage(n), vp = page.getViewport({ scale: 1 });
   if (mode !== 'ocr') {
-    const { runs, imgs } = await pdfRuns(page, lib, vp, true);
+    const { runs, imgs, shapes } = await pdfRuns(page, lib, vp, true);
     const chars = runs.reduce((s, r) => s + r.s.trim().length, 0), dev = runs.filter(r => INDIC.test(r.s)), broken = dev.length > 8 && dev.filter(r => /[\uFFFD]/.test(r.s)).length > dev.length * 0.15;
-    if (mode === 'text' || (chars >= 25 && !(mode === 'auto' && broken))) return { pg: layoutPage(runs, imgs, vp.width, vp.height), ocr: false };
+    if (mode === 'text' || (chars >= 25 && !(mode === 'auto' && broken))) {
+      try { const csc = Math.min(2, 2600 / Math.max(vp.width, vp.height)), rc = await render(doc, n, csc); colourRuns(runs, rc.canvas, csc); rc.canvas.width = 0; } catch (e) { console.warn('colours skipped', e); }
+      return { pg: layoutPage(runs, imgs, vp.width, vp.height, shapes), ocr: false };
+    }
   }
   const sc = Math.min(4, 2400 / Math.max(vp.width, vp.height)), r = await render(doc, n, sc), o = await ocrRuns(r.canvas, sc, lang, label); r.canvas.width = 0;
   return { pg: layoutPage(o.runs, [], vp.width, vp.height), ocr: true, conf: o.conf };

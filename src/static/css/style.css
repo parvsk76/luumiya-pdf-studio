@@ -277,11 +277,16 @@ footer.bottom .logo{color:#fff}
 
 /* ---- network cards ---- */
 .net-grid{list-style:none;margin:18px 0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:16px}
-.ncard{position:relative;display:flex;gap:14px;align-items:flex-start;height:100%;padding:18px;border-radius:18px;background:var(--card,var(--bg));color:inherit;text-decoration:none;border:1px solid transparent;
+.ncard{position:relative;display:flex;flex-wrap:wrap;gap:14px;align-items:flex-start;height:100%;padding:18px;border-radius:18px;background:var(--card,var(--bg));color:inherit;text-decoration:none;border:1px solid transparent;
  background:linear-gradient(var(--card,var(--bg)),var(--card,var(--bg))) padding-box,linear-gradient(135deg,var(--c1),var(--c2)) border-box;transition:transform .25s,box-shadow .25s;overflow:hidden}
 .ncard::after{content:"";position:absolute;inset:0;background:linear-gradient(110deg,transparent 35%,color-mix(in srgb,var(--c1) 18%,transparent) 50%,transparent 65%);transform:translateX(-100%);transition:transform .7s}
 .ncard:hover,.ncard:focus-visible{transform:translateY(-4px);box-shadow:0 14px 30px color-mix(in srgb,var(--c1) 28%,transparent)}
 .ncard:hover::after{transform:translateX(100%)}
+.nshot{position:relative;flex:0 0 calc(100% + 36px);margin:-18px -18px 0;max-width:none;aspect-ratio:16/9;overflow:hidden;background:#0b1020;border-bottom:1px solid color-mix(in srgb,var(--c1) 30%,transparent)}
+.nshot img{display:block;width:100%;height:100%;object-fit:cover;object-position:top;transition:transform .5s}
+.ncard:hover .nshot img{transform:scale(1.04)}
+.next{position:absolute;top:10px;right:10px;padding:4px 10px;border-radius:99px;background:rgba(15,23,42,.82);color:#fff;font-size:.72rem;font-weight:700;letter-spacing:.02em;backdrop-filter:blur(4px)}
+.nbody{flex:1;min-width:0}
 .nic{flex:none;width:52px;height:52px;border-radius:14px;display:grid;place-items:center;background:linear-gradient(135deg,var(--c1),var(--c2))}
 .nic svg{width:28px;height:28px;fill:none;stroke:#fff;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .nic .a{animation:nfloat 2.6s ease-in-out infinite}.nic .b{animation:nfloat 3.2s ease-in-out infinite reverse}
@@ -335,3 +340,4 @@ input[type=color]{height:42px;padding:3px;cursor:pointer}
 #consent div{display:flex;gap:8px;flex-wrap:wrap}
 #consent button{padding:9px 14px;border-radius:12px;border:1.5px solid var(--brand);background:var(--bg);color:inherit;font:inherit;font-weight:700;cursor:pointer}
 #consent button:first-child{background:var(--brand);color:#fff}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}

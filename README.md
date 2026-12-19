@@ -102,3 +102,9 @@ Reviews approve करने के लिए `https://luumiya.com/admin` खो
 - Tool pages par repeat text hataya; har tool ke liye alag "Where it is useful" aur "How it works" sections (`USES`, `HOW` in `src/content/tools.py`).
 - `scripts/dupcheck.py dist` — pages ke beech repeated sentences check karta hai.
 - Test config: `LUUMIYA_SITE=tests/site.test.json python3 build.py`; ads wala test: `tests/site.ads.json`.
+
+## v3.3 — PDF to Word, network cards, CSP (Hinglish notes)
+
+- **PDF→Word**: ab PDF ke *rectangles aur lines* se table ka grid banta hai. Cell ka background colour, borders, heading ke neeche ki lines, signature lines, logo/images aur text ka colour Word me aate hain (Chrome/Word/Canva se bani PDFs par best). `pdfShapes`, `rectTables`, `colourRuns` in `src/static/js/tools.js`. Gradient, gol/tirchi shapes aur picture ke upar ka text abhi nahi aate.
+- **Studio / Finance cards**: har card me site ka preview (`src/static/img/net-studio.jpg`, `net-finance.jpg`), "External site ↗" label, `target="_blank" rel="noopener"`, footer links bhi naye tab me. Alag image chahiye to `site.json` ke network item me `"img": "/img/xyz.jpg"` jod dein.
+- **Best Practices (console error)**: Cloudflare Web Analytics ka `beacon.min.js` CSP se block ho raha tha. CSP me `static.cloudflareinsights.com` (script) aur `cloudflareinsights.com` (connect) allow kiya.
