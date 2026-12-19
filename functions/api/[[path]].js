@@ -5,17 +5,31 @@ const enc = new TextEncoder();
 const hex = buf => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
 const sha = async s => hex(await crypto.subtle.digest('SHA-256', enc.encode(s)));
 const rand = () => hex(crypto.getRandomValues(new Uint8Array(32)));
-const json = (body, status = 200, headers = {}) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers } });
+const json = (body, status = 200, headers = {}) => new Response(JSON.stringify(body), {
+  status,
+  headers: {
+    'content-type': 'application/json',
+    'cache-control': 'no-store',
+    'x-content-type-options': 'nosniff',
+    'referrer-policy': 'strict-origin-when-cross-origin',
+    ...headers,
+  },
+});
 const err = (message, status = 400) => json({ error: message }, status);
 const cookie = (value, age) => `sid=${value}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${age}`;
 const now = () => Math.floor(Date.now() / 1000);
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+function parsePositiveInt(val) {
+  const n = Number(val);
+  return Number.isInteger(n) && n > 0 ? n : null;
+}
+
 async function limited(db, request, bucket, max, windowSec) {
   const k = bucket + ':' + (await sha('luumiya' + (request.headers.get('cf-connecting-ip') || 'local')));
   await db.prepare('DELETE FROM hits WHERE t < ?').bind(now() - 86400).run();
   const row = await db.prepare('SELECT COUNT(*) AS n FROM hits WHERE k = ? AND t > ?').bind(k, now() - windowSec).first();
-  if (row.n >= max) return true;
+  if ((row?.n ?? 0) >= max) return true;
   await db.prepare('INSERT INTO hits(k,t) VALUES(?,?)').bind(k, now()).run();
   return false;
 }
@@ -36,10 +50,15 @@ async function startSession(db, userId) {
 async function sendMail(env, { to, subject, text, replyTo }) {
   if (!env.RESEND_API_KEY || !env.MAIL_FROM) return false;
   try {
-    const r = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { authorization: 'Bearer ' + env.RESEND_API_KEY, 'content-type': 'application/json' },
-      body: JSON.stringify({ from: env.MAIL_FROM, to: [to], subject, text, ...(replyTo ? { reply_to: replyTo } : {}) }) });
+    const r = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { authorization: 'Bearer ' + env.RESEND_API_KEY, 'content-type': 'application/json' },
+      body: JSON.stringify({ from: env.MAIL_FROM, to: [to], subject, text, ...(replyTo ? { reply_to: replyTo } : {}) }),
+    });
     return r.ok;
-  } catch { return false; }
+  } catch {
+    return false;
+  }
 }
 
 /* Verify a Google Sign-In ID token (RS256 JWT) against Google's public keys. No paid service. */
@@ -177,8 +196,10 @@ export async function onRequest({ request, env }) {
       return json({ reviews: results });
     }
     if (path === 'admin/reviews' && method === 'POST') {
-      if (body.status === 'delete') await db.prepare('DELETE FROM reviews WHERE id = ?').bind(Number(body.id)).run();
-      else if (['approved', 'pending'].includes(body.status)) await db.prepare('UPDATE reviews SET status = ? WHERE id = ?').bind(body.status, Number(body.id)).run();
+      const id = parsePositiveInt(body.id);
+      if (!id) return err('Invalid review id.');
+      if (body.status === 'delete') await db.prepare('DELETE FROM reviews WHERE id = ?').bind(id).run();
+      else if (['approved', 'pending'].includes(body.status)) await db.prepare('UPDATE reviews SET status = ? WHERE id = ?').bind(body.status, id).run();
       else return err('Bad status.');
       return json({ ok: true });
     }
@@ -187,7 +208,9 @@ export async function onRequest({ request, env }) {
       return json({ messages: results });
     }
     if (path === 'admin/messages' && method === 'POST') {
-      await db.prepare('DELETE FROM messages WHERE id = ?').bind(Number(body.id)).run();
+      const id = parsePositiveInt(body.id);
+      if (!id) return err('Invalid message id.');
+      await db.prepare('DELETE FROM messages WHERE id = ?').bind(id).run();
       return json({ ok: true });
     }
     return err('Not found.', 404);
@@ -195,7 +218,13 @@ export async function onRequest({ request, env }) {
 
   /* ----- signed-in area ----- */
   const user = await currentUser(db, request);
-  if (path === 'me' && method === 'GET') return json({ user: user ? { email: user.email, data: JSON.parse(user.data) } : null });
+  if (path === 'me' && method === 'GET') {
+    let parsedData = {};
+    if (user?.data) {
+      try { parsedData = JSON.parse(user.data); } catch { parsedData = {}; }
+    }
+    return json({ user: user ? { email: user.email, data: parsedData } : null });
+  }
   if (!user) return err('Please log in.', 401);
   if (path === 'logout' && method === 'POST') {
     await db.prepare('DELETE FROM sessions WHERE token = ?').bind(user.token).run();
