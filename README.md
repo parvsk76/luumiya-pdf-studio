@@ -88,4 +88,4 @@ Reviews approve करने के लिए `https://luumiya.com/admin` खो
 4. Resend (free tier) me domain verify karo; bina iske forgot-password email aur contact email nahi jayegi (contact message phir bhi `/admin` me dikhega).
 
 ### Tests
-`python3 build.py && python3 audit.py && node tests/server.mjs` (alag terminal) phir `node tests/e2e.cjs` aur `node tests/e2e2.cjs` (e2e2 ke liye server fresh restart karo).
+`python3 build.py && python3 audit.py && node tests/server.mjs` (alag terminal) phir `node tests/e2e.cjs` aur `node tests/e2e2.cjs` (e2e2 ke liye server fresh restart karo). kar diya
