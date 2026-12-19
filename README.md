@@ -63,3 +63,29 @@ Reviews approve करने के लिए `https://luumiya.com/admin` खो
 - Accounts में email verification और password reset नहीं है।
 - `src/static/vendor/` में pdf-lib, pdf.js 4.10 और JSZip, और `src/static/fonts/` में Plus Jakarta Sans (OFL) अपने licences के साथ हैं। सारे icons इसी project के लिए बनाए गए हैं, कोई बाहरी image या brand logo नहीं है।
 - AdSense चालू करने से पहले Privacy Policy, About, Contact और Terms एक बार पढ़कर अपनी स्थिति के हिसाब से जाँच लें।
+
+---
+
+## v3 mein naya kya hai / What's new in v3
+
+**Naye tools:** OCR (scanned PDF/image se text) aur PDF to Word (text PDF + scanned PDF dono). Dono free open-source Tesseract se browser me chalte hain; koi paid API ya Java/Python server nahi chahiye (Cloudflare Pages static hosting hai, isliye sab kuch browser me hota hai). OCR ek baar me 40 page tak.
+
+**Redact PDF:** 8 mask styles (solid black, silver scratch card, checker, diagonal stripes, mosaic, colour blocks, white, custom colour). Ctrl+Z / Ctrl+Y / Ctrl+C / Ctrl+V / Ctrl+X, Delete, arrow keys; mask ko move aur resize kar sakte hain.
+
+**Sign PDF:** 14 free handwriting fonts (4 Hindi + English), ink colour, size, tilt, line, date, drag-and-drop placement, "sab pages par" option, upload ki hui image ka white background hataana.
+
+**Watermark:** font, colour picker, size aur angle.
+
+**Sub-domain network:** `site.json` ke `network` list me naya site add karo, build.py footer, har page ki cards strip, home aur About ke cards apne aap bana deta hai (cards khud adjust hote hain).
+
+### Sign-in aur download gate
+`site.json`: `"require_login_for_download": true` rakhoge to download ke waqt free account (Google ya email) maangega. `false` karoge to band. Gate client-side hai (soft gate): API na chale to downloads khule rehte hain.
+
+### Cloudflare me ek baar setup
+1. D1 me naya `schema.sql` dobara run karo (resets aur messages tables add hui hain).
+2. Pages > Settings > Environment variables: `ADMIN_TOKEN`, `GOOGLE_CLIENT_ID`, `RESEND_API_KEY`, `MAIL_FROM`, `CONTACT_TO` (optional: `GOOGLE_JWKS_URL`).
+3. Google Cloud Console > Credentials > OAuth client (Web). Authorized JavaScript origin: `https://luumiya.com`. Wahi client ID `site.json` ke `google_client_id` me bhi daalo, phir build karo.
+4. Resend (free tier) me domain verify karo; bina iske forgot-password email aur contact email nahi jayegi (contact message phir bhi `/admin` me dikhega).
+
+### Tests
+`python3 build.py && python3 audit.py && node tests/server.mjs` (alag terminal) phir `node tests/e2e.cjs` aur `node tests/e2e2.cjs` (e2e2 ke liye server fresh restart karo).

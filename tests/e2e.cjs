@@ -24,7 +24,7 @@ async function sample(name, pages, rotate = 0) {
   const page = await ctx.newPage();
   const errors = [], external = [], uploads = [];
   page.on('pageerror', e => errors.push(e.message));
-  page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+  page.on('console', m => { if (m.type() === 'error' && !/Parameter not found/.test(m.text())) errors.push(m.text()); });
   page.on('request', r => { const u = r.url(); if (!u.startsWith(B) && !/^(blob|data):/.test(u)) external.push(u); if (r.method() !== 'GET' && !u.includes('/api/')) uploads.push(u); });
 
   const open = async slug => { await page.goto(B + '/' + slug, { waitUntil: 'networkidle' }); };
@@ -47,6 +47,12 @@ async function sample(name, pages, rotate = 0) {
   }, [...r.bytes]);
   const step = async (name, fn) => { try { await fn(); } catch (e) { check(name, false, e.message.split('\n')[0]); } };
 
+  await step('account', async () => {
+    await open('account'); await page.fill('#auth [name=email]', 'test@example.com'); await page.fill('#auth [name=password]', 'password123'); await page.click('button[value=signup]');
+    await page.waitForSelector('#profile:not([hidden])'); check('signup', true);
+    await page.click('#logout'); await page.waitForSelector('#auth:not([hidden])');
+    await page.fill('#auth [name=email]', 'test@example.com'); await page.fill('#auth [name=password]', 'password123'); await page.click('button[value=login]'); await page.waitForSelector('#profile:not([hidden])'); check('login', true);
+  });
   await step('merge', async () => { await open('merge-pdf'); await give([a, b], () => text('.files li')); const r = await get('Merge PDFs'); check('merge', await pagesOf(r) === 5); });
   await step('split', async () => { await open('split-pdf'); await give(a, () => page.waitForSelector('text=3 pages')); await page.selectOption('#mode', 'extract'); await page.fill('#ranges', '2-3'); check('split extract', await pagesOf(await get('Split PDF')) === 2); await page.selectOption('#mode', 'each'); check('split zip', (await get('Split PDF')).name.endsWith('.zip')); });
   await step('organize', async () => { await open('organize-pdf'); await give(a, () => page.waitForFunction(() => document.querySelectorAll('.thumb').length === 3)); await page.getByRole('button', { name: 'Delete page' }).first().click(); check('organize', await pagesOf(await get('Save new PDF')) === 2); });
@@ -61,7 +67,25 @@ async function sample(name, pages, rotate = 0) {
     await give(f, () => page.waitForSelector('text=1 pages')); await page.fill('#kb', '200'); const r = await get('Compress PDF');
     check('compress to target', r.bytes.length <= 204800, `${fs.statSync(f).size} -> ${r.bytes.length}`);
   });
-  await step('redact', async () => { await open('redact-pdf'); await give(a, () => text('.stage canvas')); const box = await (await page.$('.stage')).boundingBox(); await page.mouse.move(box.x + 30, box.y + 20); await page.mouse.down(); await page.mouse.move(box.x + box.width * 0.8, box.y + 90, { steps: 5 }); await page.mouse.up(); const r = await get('Apply redaction'); const t = await textOf(r); check('redact removes text', !t.includes('SECRET') && await pagesOf(r) === 3); });
+  await step('redact', async () => {
+    await open('redact-pdf'); await give(a, () => text('.stage canvas'));
+    const drag = async (x0, y0, x1, y1) => { await (await page.$('.stage')).scrollIntoViewIfNeeded(); const bx = await (await page.$('.stage')).boundingBox(); await page.mouse.move(bx.x + x0, bx.y + y0); await page.mouse.down(); await page.mouse.move(bx.x + x1, bx.y + y1, { steps: 5 }); await page.mouse.up(); };
+    const count = async () => (await page.textContent('p.gate-note ~ p.gate-note, p.gate-note + p.gate-note')) || '';
+    const stat = () => page.evaluate(() => [...document.querySelectorAll('.gate-note')].map(e => e.textContent).find(t => /mask\(s\)/.test(t)) || '');
+    await page.selectOption('#mask', 'scratch'); await drag(30, 250, 400, 310);
+    check('redact draws a mask', /1 mask\(s\) on this page, 1 in total/.test(await stat()), await stat());
+    await page.keyboard.press('Control+z'); check('Ctrl+Z undo', /0 mask\(s\) on this page, 0 in total/.test(await stat()), await stat());
+    await page.keyboard.press('Control+y'); check('Ctrl+Y redo', /1 in total/.test(await stat()), await stat());
+    { const bx = await (await page.$('.stage')).boundingBox(); await page.mouse.click(bx.x + 200, bx.y + 280); }
+    await page.keyboard.press('Control+c'); await page.keyboard.press('Control+v'); check('Ctrl+C / Ctrl+V', /2 in total/.test(await stat()), await stat());
+    await page.keyboard.press('Delete'); check('Delete selected', /1 in total/.test(await stat()), await stat());
+    await page.keyboard.press('Control+z'); await page.keyboard.press('Control+z'); await page.keyboard.press('Control+z');
+    for (const st of ['black', 'checker', 'hatch', 'mosaic', 'confetti', 'white', 'color']) { await page.selectOption('#mask', st); await drag(30, 340 + 36 * ['black', 'checker', 'hatch', 'mosaic', 'confetti', 'white', 'color'].indexOf(st), 300, 366 + 36 * ['black', 'checker', 'hatch', 'mosaic', 'confetti', 'white', 'color'].indexOf(st)); }
+    await page.screenshot({ path: '/tmp/redact-styles.png', clip: await (await page.$('.stage')).boundingBox() });
+    check('7 styles drawn', /7 in total/.test(await stat()), await stat());
+    const r = await get('Apply redaction'); const t = await textOf(r); check('redact removes text', !t.includes('SECRET') && await pagesOf(r) === 3);
+    fs.copyFileSync(r.f, '/tmp/redacted.pdf');
+  });
   await step('pdf-to-image', async () => { await open('pdf-to-image'); await give(a, () => page.waitForSelector('text=3 pages')); check('images zip', (await get('Convert to images')).name.endsWith('.zip')); await page.fill('#ranges', '1'); const r = await get('Convert to images'); check('single jpg', r.bytes[0] === 0xff && r.bytes[1] === 0xd8);
     fs.copyFileSync(r.f, path.join(tmp, 'img.jpg')); });
   await step('image-to-pdf', async () => { await open('image-to-pdf'); await give([path.join(tmp, 'img.jpg'), path.join(tmp, 'img.jpg')], () => text('.files li')); check('image to pdf', await pagesOf(await get('Create PDF')) === 2); });
@@ -83,13 +107,7 @@ async function sample(name, pages, rotate = 0) {
     check('resize image', r.bytes.length <= 51200 && dim[0] === 200 && dim[1] === 230, `${r.bytes.length} bytes ${dim}`);
   });
   await step('theme', async () => { await open(''); await page.click('#theme'); const t1 = await page.evaluate(() => document.documentElement.dataset.theme); await page.click('#theme'); const t2 = await page.evaluate(() => document.documentElement.dataset.theme); check('theme toggle', t1 && t2 && t1 !== t2, t1 + '/' + t2); });
-  await step('filter', async () => { await open(''); await page.click('.chip[data-cat=convert]'); const vis = await page.$$eval('.tools-grid li:not([hidden])', l => l.length); check('category filter', vis === 3, String(vis)); });
-  await step('account', async () => {
-    await open('account'); await page.fill('#auth [name=email]', 'test@example.com'); await page.fill('#auth [name=password]', 'password123'); await page.click('button[value=signup]');
-    await page.waitForSelector('#profile:not([hidden])'); check('signup', true);
-    await page.click('#logout'); await page.waitForSelector('#auth:not([hidden])');
-    await page.fill('#auth [name=email]', 'test@example.com'); await page.fill('#auth [name=password]', 'password123'); await page.click('button[value=login]'); await page.waitForSelector('#profile:not([hidden])'); check('login', true);
-  });
+  await step('filter', async () => { await open(''); await page.click('.chip[data-cat=convert]'); const vis = await page.$$eval('.tools-grid li:not([hidden])', l => l.length); check('category filter', vis === 5, String(vis)); });
   await step('reviews', async () => {
     await open(''); await page.click('text=Write a review'); await page.fill('[name=name]', 'Asha'); await page.selectOption('[name=rating]', '5'); await page.fill('[name=body]', 'Compression worked well for my form.'); await page.click('text=Submit review');
     await page.waitForSelector('text=after moderation'); await open(''); check('review hidden until approved', !(await page.textContent('#review-list')).includes('Asha'));

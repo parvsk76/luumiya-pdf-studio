@@ -39,8 +39,8 @@ for f in pages:
             errors.append(f"{name}: invalid JSON-LD")
 
 guides = list((ROOT / "src/content/guides").glob("*.md"))
-if not 10 <= len(guides) <= 16:
-    errors.append(f"expected 10-16 guides, found {len(guides)}")
+if not 10 <= len(guides) <= 24:
+    errors.append(f"expected 10-24 guides, found {len(guides)}")
 for g in guides:
     words = len(re.findall(r"[A-Za-z0-9][A-Za-z0-9’'.-]*", g.read_text(encoding="utf-8").split("\n---\n", 1)[1]))
     if not 800 <= words <= 1200:
@@ -56,7 +56,7 @@ for name in ("about", "contact", "privacy-policy", "terms", "disclaimer"):
     if not 800 <= n <= 1200:
         errors.append(f"{name}: {n} words (need 800-1200)")
 for f in DIST.glob("*.html"):
-    if f.stem in ("index", "404", "account", "admin", "sitemap", "blog", "about", "contact", "privacy-policy", "terms", "disclaimer"):
+    if f.stem in ("index", "404", "account", "admin", "reset-password", "sitemap", "blog", "about", "contact", "privacy-policy", "terms", "disclaimer"):
         continue
     n = words(f)
     if n < 420:

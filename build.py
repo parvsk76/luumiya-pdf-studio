@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parent
 SRC, DIST = ROOT / "src", ROOT / "dist"
 sys.path.insert(0, str(SRC / "content"))
 from tools import TOOLS, WHY, TIPS  # noqa: E402
-from icons import svg as icon, HUES  # noqa: E402
+from icons import svg as icon, HUES, net_svg  # noqa: E402
 
 CFG = json.loads((ROOT / "site.json").read_text(encoding="utf-8"))
 BASE = CFG["url"].rstrip("/")
@@ -49,6 +49,7 @@ for t in TOOLS:
 
 FOOT_GUIDES = ["compress-pdf-to-200kb-for-online-forms", "resize-photo-signature-for-online-forms", "how-to-merge-pdf-files", "how-to-redact-pdf-safely", "mask-aadhaar-before-sharing"]
 PAGES = []
+APP = '<script src="/js/app.js" defer></script>'
 
 # ---------- reusable pieces ----------
 def logo_svg(uid):
@@ -90,13 +91,25 @@ NAV = f"""<input type="checkbox" id="navcb" aria-label="Toggle menu"><label clas
 <a href="/blog">Guides</a><a href="/about">About</a><a href="/account">Account</a>
 <button type="button" class="icon-btn" id="theme" aria-label="Switch light or dark mode"><svg class="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg class="moon" viewBox="0 0 24 24"><path d="M21 13A9 9 0 1 1 11 3a7 7 0 0 0 10 10z"/></svg></button></nav>"""
 
+def net_cards():
+    items = "".join(f'<li><a class="ncard" href="{esc(n["url"])}" style="--c1:{esc(n["c1"])};--c2:{esc(n["c2"])}"><span class="nic">{net_svg(n["icon"])}</span>'
+                    f'<span class="nbody"><small>{esc(n["tag"])}</small><b>{esc(n["name"])}</b><span>{esc(n["desc"])}</span><em>Visit site <i aria-hidden="true">→</i></em></span></a></li>' for n in CFG.get("network", []))
+    return f'<ul class="net-grid">{items}</ul>' if items else ""
+
+def net_strip():
+    if not CFG.get("network"):
+        return ""
+    return f'<section class="wrap netstrip" aria-label="More from Luumiya"><h2>More free tools from Luumiya</h2>{net_cards()}</section>'
+
 def footer():
     tl = "".join(f'<li><a href="/{t["slug"]}">{esc(t["name"])}</a></li>' for t in TOOLS)
     gl = "".join(f'<li><a href="/blog/{s}">{esc(GUIDES[s]["title"].split(" (")[0])}</a></li>' for s in FOOT_GUIDES)
     co = "".join(f'<li><a href="{h}">{n}</a></li>' for h, n in [("/about", "About"), ("/contact", "Contact"), ("/privacy-policy", "Privacy Policy"), ("/terms", "Terms of Service"), ("/disclaimer", "Disclaimer"), ("/blog", "All guides"), ("/sitemap", "Sitemap")])
+    nl = "".join(f'<li><a href="{esc(n["url"])}">{esc(n["name"])}</a></li>' for n in CFG.get("network", []))
+    nl_col = f'<div><h2>Luumiya network</h2><ul>{nl}</ul></div>' if nl else ""
     return f"""<footer class="bottom"><div class="wrap"><div class="fgrid">
 <div><a class="logo" href="/">{logo_svg("lg2")}<span>Luumiya</span></a><p>Free PDF and document tools that run inside your browser. Your files are not uploaded.</p></div>
-<div><h2>Tools</h2><ul>{tl}</ul></div><div><h2>Popular guides</h2><ul>{gl}</ul></div><div><h2>Company</h2><ul>{co}</ul></div></div>
+<div><h2>Tools</h2><ul>{tl}</ul></div><div><h2>Popular guides</h2><ul>{gl}</ul></div><div><h2>Company</h2><ul>{co}</ul></div>{nl_col}</div>
 <p class="fine">© {CFG["updated"][:4]} {esc(CFG["name"])} · Managed by {esc(CFG["owner"])}, {esc(CFG["address"])}. Luumiya is an independent project and is not affiliated with Adobe, Google or any government body. PDF is a trademark of Adobe Inc. Tools are utilities, not legal or tax advice.</p></div></footer>"""
 
 def page(path, title, desc, body, *, scripts=(), schema=(), index=True, ads=False, kind="page"):
@@ -112,6 +125,9 @@ def page(path, title, desc, body, *, scripts=(), schema=(), index=True, ads=Fals
     head.append('<meta name="robots" content="noindex,nofollow">' if not index else '<meta name="robots" content="index,follow,max-image-preview:large">')
     if CFG["google_site_verification"]:
         head.append(f'<meta name="google-site-verification" content="{esc(CFG["google_site_verification"])}">')
+    head.append('<meta name="luumiya-gate" content="%d">' % (1 if CFG.get("require_login_for_download") else 0))
+    if CFG.get("google_client_id"):
+        head.append(f'<meta name="luumiya-google" content="{esc(CFG["google_client_id"])}">')
     if ADS and ads:
         head.append(f'<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client={esc(CFG["adsense_client"])}" crossorigin="anonymous"></script>')
     for s in schema:
@@ -133,8 +149,9 @@ def page(path, title, desc, body, *, scripts=(), schema=(), index=True, ads=Fals
 <main id="main" class="wrap">
 {body}
 </main>
+{net_strip() if index and path not in ("/", "/about") else ""}
 {footer()}
-{"".join(scripts)}
+{"".join(scripts)}{"" if APP in scripts else APP}
 <script src="/js/site.js" defer></script>
 </body>
 </html>
@@ -145,11 +162,12 @@ def page(path, title, desc, body, *, scripts=(), schema=(), index=True, ads=Fals
     if index:
         PAGES.append({"url": path, "title": title, "desc": desc, "kind": kind})
 
-APP = '<script src="/js/app.js" defer></script>'
 
 HOME_FAQ = [
  ("Are my files uploaded to your server?", "No. Every PDF and image tool runs inside your browser, on your device. The file is never sent to Luumiya. You can confirm it in your browser's Network tab while a tool runs."),
- ("Is Luumiya really free?", "Yes. The tools are free, with no watermark and no sign-up. The site may show clearly labelled ads to pay for hosting, and ads never receive your files."),
+ ("Is Luumiya really free?", "Yes. The tools and downloads are free, with no watermark. You can use every tool without an account; a free account (Google or email) is asked for only when you download a result. The site may show clearly labelled ads to pay for hosting, and ads never receive your files."),
+ ("Why do I need to sign in to download?", "It keeps automated abuse away and lets you keep saved settings on every device. Signing in does not upload your file: the result is still created on your device. If sign-in is ever unavailable, downloads simply stay open."),
+ ("Can it convert a scanned PDF to Word?", "Yes. The PDF to Word tool reads normal text directly and uses OCR on scanned pages, in English, Hindi or both. OCR can misread characters, so proofread the result. Tables and images are not recreated."),
  ("Can I compress a PDF to 100 KB or 200 KB?", "Yes, within limits. Enter your size limit in KB and the tool looks for the clearest version that fits. Long, image-heavy files may not stay readable at very small sizes, so check the result."),
  ("Does it work on a phone?", "Yes. The tools work in current mobile browsers such as Chrome and Safari. For very large files, a laptop has more memory and is faster."),
  ("Is the signature legally valid?", "The Sign PDF tool adds an image of your signature. It is not a Digital Signature Certificate or Aadhaar eSign. Whether an image signature is accepted depends on the recipient and the type of document, so ask them."),
@@ -181,7 +199,7 @@ def build():
     chips = "".join(f'<button type="button" class="chip" data-cat="{c}" aria-pressed="{"true" if c == "all" else "false"}">{l}</button>' for c, l in CATS)
     marq = "".join(f"<span>{u}</span>" for u in USE_CASES)
     faq = "".join(f"<details><summary>{esc(q)}</summary><p>{esc(a)}</p></details>" for q, a in HOME_FAQ)
-    home = f"""<section class="hero"><div><span class="eyebrow">Free · Private · No sign-up</span>
+    home = f"""<section class="hero"><div><span class="eyebrow">Free · Private · Runs in your browser</span>
 <h1>PDF tools that <span class="grad-text">never touch your files</span></h1>
 <p class="lead">Merge, compress to a KB limit, split, redact, sign, rotate, number pages and convert, right in your browser. Fast on your phone, private by design, and free to use.</p>
 <div class="cta-row"><a class="btn" href="#tools">Explore {n} free tools</a><a class="btn alt" href="/compress-pdf">Compress a PDF</a></div>
@@ -194,7 +212,7 @@ def build():
 <li class="rv"><b>Download the result</b>Open it, check it, and keep it. Close the tab and nothing stays behind.</li></ol></section>
 <section class="block"><div class="panel rv"><span class="eyebrow" style="background:rgba(255,255,255,.14);color:#fff">Privacy you can verify</span><h2>Your documents are yours</h2>
 <p>Marksheets, ID copies, salary slips and contracts should not travel to a stranger's server just to be resized or joined. Luumiya sends the <em>tool</em> to you, not your file to us.</p>
-<div><span class="stat"><b>0 bytes</b><span>of your files uploaded</span></span><span class="stat"><b>{n}</b><span>free tools</span></span><span class="stat"><b>₹0</b><span>and no account needed</span></span></div>
+<div><span class="stat"><b>0 bytes</b><span>of your files uploaded</span></span><span class="stat"><b>{n}</b><span>free tools</span></span><span class="stat"><b>₹0</b><span>to use every tool</span></span></div>
 <div class="net" aria-hidden="true">POST /upload-your-pdf<br><span class="ok">✔ never happens</span> <span class="cur"></span></div>
 <p style="margin-bottom:0"><a href="/privacy-policy">Read the privacy policy</a> · <a href="/about">How Luumiya works</a></p></div></section>
 <section class="block"><h2>Made for everyday paperwork</h2><div class="cols"><div><p>Most document jobs are small but urgent: a recruiter wants one file, an exam portal wants a photo under 50 KB, a landlord asks for a copy of an ID, or a client needs an invoice today. Luumiya brings the common tools together in one clean place, with plain instructions and honest limits on every page.</p>
@@ -205,7 +223,8 @@ def build():
 <section class="block faq narrow"><h2>Frequently asked questions</h2>{faq}</section>
 {ad()}
 {reviews_block()}
-<section class="block"><div class="cta rv"><h2>Ready when you are</h2><p class="lead" style="margin:0 auto">Pick a tool and finish the job in a minute. No account, no upload.</p><a class="btn" href="#tools">Start now</a></div></section>"""
+<section class="block rv"><h2>The Luumiya family</h2><p class="lead">More free, private tools from the same project.</p>{net_cards()}</section>
+<section class="block"><div class="cta rv"><h2>Ready when you are</h2><p class="lead" style="margin:0 auto">Pick a tool and finish the job in a minute. Free, private and quick.</p><a class="btn" href="#tools">Start now</a></div></section>"""
     page("/", "Luumiya: Free PDF Tools – Merge, Compress, Sign, No Upload",
          "Free private PDF tools: merge, split, compress to KB, redact, sign, rotate, convert, resize photos and make invoices. Processed in your browser, never uploaded.",
          home, scripts=[APP], ads=True,
@@ -219,7 +238,7 @@ def build():
         li = lambda xs: "".join(f"<li>{esc(x)}</li>" for x in xs)
         more = [x for x in TOOLS if x is not t and x["cat"] == t["cat"]] + [x for x in TOOLS if x is not t and x["cat"] != t["cat"]]
         body = f"""{nav}<section class="tool-hero" style="{colors(t)}">{tile(t, "xl", True)}<div><h1>{esc(t["h1"])}</h1><p class="lead">{esc(t["intro"])}</p></div></section>
-<ul class="badges"><li>Files stay on your device</li><li>Free, no watermark</li><li>No sign-up</li></ul>
+<ul class="badges"><li>Files stay on your device</li><li>Free, no watermark</li><li>Sign in only to download</li></ul>
 <div class="tool" style="{colors(t)}"><div id="app" data-tool="{t["id"]}"><p>Loading the tool…</p></div><noscript><p>Please enable JavaScript to use this tool.</p></noscript></div>
 <p id="presets"></p>
 <section class="block narrow"><h2>Why use {esc(t["name"])}?</h2><p>{esc(WHY[t["id"]])}</p></section>
@@ -233,8 +252,10 @@ def build():
 <section class="block"><h2>Related guides</h2>{guide_cards(t["guides"])}</section>
 <section class="block"><h2>More free tools</h2>{tools_grid(more[:6])}</section>"""
         libs = ['<script src="/vendor/pdf-lib.min.js"></script>']
-        if t["id"] in ("split", "pdf-to-image", "resize-image"):
+        if t["id"] in ("split", "pdf-to-image", "resize-image", "pdf-to-word"):
             libs.append('<script src="/vendor/jszip.min.js"></script>')
+        if t["id"] in ("pdf-to-word", "ocr"):
+            libs.append('<script src="/vendor/tesseract/tesseract.min.js"></script>')
         page("/" + t["slug"], t["title"], t["desc"], body, ads=True, kind="tool",
              scripts=libs + ['<script type="module" src="/js/tools.js"></script>', APP],
              schema=[{"@type": "WebApplication", "name": t["name"], "url": f'{BASE}/{t["slug"]}', "applicationCategory": "UtilitiesApplication", "operatingSystem": "Any", "browserRequirements": "Requires JavaScript", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "INR"}},
@@ -267,6 +288,7 @@ def build():
         title = re.search(r"<!--title: (.*?)-->", raw).group(1)
         desc = re.search(r"<!--desc: (.*?)-->", raw).group(1)
         body = re.sub(r"<!--.*?-->\n?", "", raw)
+        body = body.replace("{network}", net_cards())
         for k in ("owner", "email", "address", "updated"):
             body = body.replace("{" + k + "}", esc(CFG[k]))
         heads = re.findall(r"<h2>(.*?)</h2>", body)
@@ -285,17 +307,18 @@ def build():
     page("/sitemap", "Sitemap – All Luumiya Tools and Guides", "A list of every tool, guide and policy page on Luumiya.", f'<div class="prose"><h1>Sitemap</h1><p>Every page on Luumiya in one place.</p>{sm}</div>')
 
     # ---------- account / admin / 404 ----------
-    page("/account", "My Account – Optional Sign-in", "Optional account to sync saved settings and history.", """<div class="prose" id="account"><h1>My account</h1>
-<p>An account is <strong>optional</strong>. It only syncs your saved settings and tool history between devices. Your documents are never stored. There is no password reset yet, so keep your password safe.</p>
-<p id="acc-status" class="status" role="status"></p>
-<form id="auth" class="tool"><label class="f">Email<input type="email" name="email" required autocomplete="email"></label>
-<label class="f">Password (at least 8 characters)<input type="password" name="password" required minlength="8" autocomplete="current-password"></label>
-<label class="hp" aria-hidden="true">Leave empty<input type="text" name="website" tabindex="-1" autocomplete="off"></label>
-<button class="btn" value="login">Log in</button><button class="btn alt" value="signup">Create account</button></form>
+    page("/account", "My Account – Sign in or Create Account", "Sign in with Google or email to download your results and sync saved settings.", """<div class="prose" id="account"><h1>My account</h1>
+<p>A free account lets you download the files you create and syncs your saved settings and tool history between devices. Your documents are never stored or uploaded.</p>
+<div id="auth-slot"></div>
 <div id="profile" hidden><p>Signed in as <strong id="who"></strong></p><button type="button" class="btn alt" id="logout">Log out</button><button type="button" class="btn alt" id="delete">Delete account</button></div>
+<p id="acc-status" class="status" role="status"></p>
 <h2>Recent activity</h2><ul id="history"></ul><button type="button" class="mini" id="clear">Clear history and saved settings</button></div>""", scripts=[APP], index=False)
+    page("/reset-password", "Reset password – Luumiya", "Choose a new password.", """<div class="prose" id="reset"><h1>Choose a new password</h1>
+<form id="reset-form" class="tool"><label class="f">New password<input type="password" name="p1" required minlength="8" autocomplete="new-password"></label>
+<label class="f">Repeat new password<input type="password" name="p2" required minlength="8" autocomplete="new-password"></label>
+<button class="btn">Save new password</button><p id="reset-msg" class="status" role="status"></p></form></div>""", scripts=[APP], index=False)
     page("/admin", "Review moderation", "Moderation.", """<div class="prose" id="admin"><h1>Review moderation</h1><label class="f">Admin token<input type="password" id="token" autocomplete="off"></label>
-<button type="button" class="btn" id="load">Load reviews</button><p id="admin-msg" role="status"></p><div id="admin-list"></div></div>""", scripts=[APP], index=False)
+<button type="button" class="btn" id="load">Load reviews</button><p id="admin-msg" role="status"></p><div id="admin-list"></div><h2>Contact messages</h2><div id="admin-msgs"></div></div>""", scripts=[APP], index=False)
     page("/404", "Page not found – Luumiya", "Page not found.", f'<section class="page-hero"><h1>Page not found</h1><p class="lead">That page does not exist, but these tools do.</p></section>{tools_grid(TOOLS)}', index=False)
 
     # ---------- machine files ----------
@@ -315,8 +338,10 @@ def build():
     headers = ["/*", "  X-Content-Type-Options: nosniff", "  Referrer-Policy: strict-origin-when-cross-origin", "  X-Frame-Options: DENY",
                "  Permissions-Policy: camera=(), microphone=(), geolocation=()",
                "/fonts/*", "  Cache-Control: public, max-age=31536000, immutable", "/vendor/*", "  Cache-Control: public, max-age=2592000"]
+    gc, gs, gi = ("https://accounts.google.com/gsi/client", "https://accounts.google.com/gsi/style", "https://*.googleusercontent.com") if CFG.get("google_client_id") else ("", "", "")
+    g = "https://accounts.google.com/gsi/" if CFG.get("google_client_id") else ""
     if not ADS:  # AdSense loads from many domains, so the strict policy applies only while ads are off
-        headers.insert(1, "  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'")
+        headers.insert(1, f"  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' {gc}; style-src 'self' 'unsafe-inline' {gs}; img-src 'self' data: blob: {gi}; font-src 'self' data:; connect-src 'self' {g}; frame-src {g or chr(39)+'none'+chr(39)}; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'")
     (DIST / "_headers").write_text("\n".join(headers) + "\n")
     if ADS:
         (DIST / "ads.txt").write_text(f"google.com, {CFG['adsense_client'].replace('ca-', '')}, DIRECT, f08c47fec0942fa0\n")

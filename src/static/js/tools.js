@@ -36,8 +36,15 @@ function offer(bytes, name, type = 'application/pdf') {
   const blob = bytes instanceof Blob ? bytes : new Blob([bytes], { type });
   const url = URL.createObjectURL(blob);
   out.querySelectorAll('a').forEach(a => URL.revokeObjectURL(a.href));
-  out.replaceChildren(h('a', { className: 'btn', href: url, download: name }, `Download ${name} (${size(blob.size)})`));
-  say('Done. Your file is ready.');
+  const a = h('a', { className: 'btn', href: url, download: name }, `Download ${name} (${size(blob.size)})`);
+  const gated = () => !!(window.LuuAuth && window.LuuAuth.needsLogin());
+  a.addEventListener('click', async e => {
+    if (a.dataset.passed || !gated()) return;
+    e.preventDefault();
+    if (await window.LuuAuth.require()) { a.dataset.passed = '1'; a.click(); }
+  });
+  out.replaceChildren(a);
+  say(gated() ? 'Done. Sign in with a free account to download your file.' : 'Done. Your file is ready.');
   document.dispatchEvent(new CustomEvent('luumiya:done', { detail: { tool } }));
 }
 
@@ -154,6 +161,235 @@ function textImage(text, font, color) {
   return c;
 }
 
+/* ---------- mask styles for the redact tool ---------- */
+const MASKS = [['black', 'Solid black'], ['scratch', 'Scratch card (silver foil)'], ['checker', 'Checker squares'], ['hatch', 'Diagonal stripes'], ['mosaic', 'Mosaic (pixelated)'], ['confetti', 'Colour blocks'], ['white', 'Solid white'], ['color', 'Custom colour']];
+const rng = seed => () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+function paintMask(x, srcC, b, st, col, u, seed = 1) {
+  if (b.w < 1 || b.h < 1) return;
+  const r = rng(seed); x.save(); x.beginPath(); x.rect(b.x, b.y, b.w, b.h); x.clip();
+  if (st === 'white') { x.fillStyle = '#fff'; x.fillRect(b.x, b.y, b.w, b.h); }
+  else if (st === 'color') { x.fillStyle = col || '#7c3aed'; x.fillRect(b.x, b.y, b.w, b.h); }
+  else if (st === 'scratch') {
+    const g = x.createLinearGradient(b.x, b.y, b.x + b.w, b.y + b.h);
+    g.addColorStop(0, '#d9dce1'); g.addColorStop(.25, '#9aa0aa'); g.addColorStop(.5, '#e8eaee'); g.addColorStop(.75, '#8d939e'); g.addColorStop(1, '#cfd3d9');
+    x.fillStyle = g; x.fillRect(b.x, b.y, b.w, b.h);
+    const dots = Math.min(2500, b.w * b.h / (u * u * 5));
+    for (let i = 0; i < dots; i++) { x.fillStyle = r() < .5 ? 'rgba(255,255,255,.55)' : 'rgba(60,66,78,.35)'; x.fillRect(b.x + r() * b.w, b.y + r() * b.h, 1.4 * u, 1.4 * u); }
+    x.lineWidth = .9 * u; for (let i = 0; i < Math.min(40, b.w * b.h / (u * u * 400)); i++) { const px = b.x + r() * b.w, py = b.y + r() * b.h, a = r() * Math.PI, l = (6 + r() * 16) * u; x.strokeStyle = r() < .5 ? 'rgba(255,255,255,.7)' : 'rgba(70,76,90,.45)'; x.beginPath(); x.moveTo(px, py); x.lineTo(px + Math.cos(a) * l, py + Math.sin(a) * l); x.stroke(); }
+  }
+  else if (st === 'checker') {
+    const c = 7 * u; for (let j = 0; j * c < b.h; j++) for (let i = 0; i * c < b.w; i++) { x.fillStyle = (i + j) % 2 ? '#fff' : '#111'; x.fillRect(b.x + i * c, b.y + j * c, c + .5, c + .5); }
+  }
+  else if (st === 'hatch') {
+    x.fillStyle = col && col !== '#7c3aed' ? col : '#1f2937'; x.fillRect(b.x, b.y, b.w, b.h);
+    x.strokeStyle = '#fff'; x.lineWidth = 2.4 * u; const s = 7 * u;
+    for (let k = -b.h; k < b.w + b.h; k += s) { x.beginPath(); x.moveTo(b.x + k, b.y + b.h); x.lineTo(b.x + k + b.h, b.y); x.stroke(); }
+  }
+  else if (st === 'mosaic') {
+    const c = Math.max(8, 11 * u), sx = Math.max(0, Math.floor(b.x)), sy = Math.max(0, Math.floor(b.y));
+    const sw = Math.min(srcC.width - sx, Math.ceil(b.w + (b.x - sx))), sh = Math.min(srcC.height - sy, Math.ceil(b.h + (b.y - sy)));
+    if (sw > 0 && sh > 0) {
+      const d = srcC.getContext('2d').getImageData(sx, sy, sw, sh).data;
+      for (let j = 0; j < sh; j += c) for (let i = 0; i < sw; i += c) {
+        let R = 0, G = 0, B = 0, N = 0;
+        for (let y = j; y < Math.min(sh, j + c); y += 2) for (let xx = i; xx < Math.min(sw, i + c); xx += 2) { const o = (y * sw + xx) * 4; R += d[o]; G += d[o + 1]; B += d[o + 2]; N++; }
+        x.fillStyle = `rgb(${R / N | 0},${G / N | 0},${B / N | 0})`; x.fillRect(sx + i, sy + j, c + .5, c + .5);
+      }
+    }
+  }
+  else if (st === 'confetti') {
+    const P = ['#f43f5e', '#f59e0b', '#10b981', '#0ea5e9', '#8b5cf6', '#ec4899', '#111827', '#facc15'], c = 6 * u;
+    for (let j = 0; j * c < b.h; j++) for (let i = 0; i * c < b.w; i++) { x.fillStyle = P[Math.floor(r() * P.length)]; x.fillRect(b.x + i * c, b.y + j * c, c + .5, c + .5); }
+  }
+  else { x.fillStyle = '#000'; x.fillRect(b.x, b.y, b.w, b.h); }
+  x.restore();
+}
+
+/* ---------- free handwriting fonts (self-hosted, open licences) ---------- */
+const LAT = 'U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2212,U+FEFF,U+FFFD';
+const DEV = 'U+0900-097F,U+1CD0-1CF9,U+200C-200D,U+20A8,U+20B9,U+25CC,U+A830-A839,U+A8E0-A8FF';
+const SIGN_FONTS = [
+  ['dancing', 'Dancing Script', 'dancing-script', 0], ['vibes', 'Great Vibes', 'great-vibes', 0], ['allura', 'Allura', 'allura', 0], ['sacra', 'Sacramento', 'sacramento', 0],
+  ['satisfy', 'Satisfy', 'satisfy', 0], ['yellow', 'Yellowtail', 'yellowtail', 0], ['kaushan', 'Kaushan Script', 'kaushan-script', 0], ['pacifico', 'Pacifico', 'pacifico', 0],
+  ['caveat', 'Caveat', 'caveat', 0], ['apple', 'Homemade Apple', 'homemade-apple', 0],
+  ['kalam', 'Kalam (Hindi + English)', 'kalam', 1], ['amita', 'Amita (Hindi + English)', 'amita', 1], ['tillana', 'Tillana (Hindi + English)', 'tillana', 1], ['yatra', 'Yatra One (Hindi + English)', 'yatra-one', 1]];
+const fontCache = {};
+function loadFont([key, name, file, dev]) {
+  return fontCache[key] ||= (async () => {
+    try {
+      const faces = [new FontFace(name, `url(/fonts/sign/${file}-latin-400-normal.woff2)`, { unicodeRange: LAT })];
+      if (dev) faces.push(new FontFace(name, `url(/fonts/sign/${file}-devanagari-400-normal.woff2)`, { unicodeRange: DEV }));
+      for (const f of faces) { await f.load(); document.fonts.add(f); }
+      return true;
+    } catch (e) { console.warn('font', name, e); return false; }
+  })();
+}
+const loadAllFonts = () => Promise.all(SIGN_FONTS.map(loadFont));
+
+/* ---------- OCR and Word (open-source Tesseract, runs in the browser) ---------- */
+const OCR = '/vendor/tesseract';
+const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+let ocrWorker = null, ocrLang = '', ocrTick = null, stopFlag = false;
+const stopped = () => { if (stopFlag) { stopFlag = false; fail('Stopped. Nothing was saved.'); } };
+
+async function ocrEngine(lang) {
+  if (!window.Tesseract) fail('The OCR engine did not load. Please refresh the page and try again.');
+  if (ocrWorker && ocrLang === lang) return ocrWorker;
+  if (ocrWorker) { await ocrWorker.terminate(); ocrWorker = null; }
+  say('Loading the OCR engine (first time only, a few MB)…');
+  try {
+    ocrWorker = await Tesseract.createWorker(lang.split('+'), 1, {
+      workerPath: OCR + '/worker.min.js', corePath: OCR + '/tesseract-core-simd-lstm.wasm.js', langPath: OCR + '/lang', workerBlobURL: false,
+      logger: m => { if (m.status === 'recognizing text' && ocrTick) ocrTick(m.progress); },
+    });
+  } catch (e) { console.error(e); fail('This browser could not start the OCR engine. Please use an up-to-date Chrome, Edge, Firefox or Safari.'); }
+  ocrLang = lang; return ocrWorker;
+}
+
+async function ocrCanvas(canvas, lang, label) {
+  const w = await ocrEngine(lang);
+  ocrTick = p => say(`${label}: reading text… ${Math.round(p * 100)}%`);
+  let data;
+  try { ({ data } = await w.recognize(canvas, {}, { text: true, blocks: true })); } finally { ocrTick = null; }
+  const paras = [];
+  for (const b of data.blocks || []) for (const p of b.paragraphs || []) {
+    const t = p.text.replace(/\s*\n\s*/g, ' ').replace(/[ \t]{2,}/g, ' ').trim();
+    if (t) paras.push({ text: t });
+  }
+  if (!paras.length) (data.text || '').split(/\n{2,}/).forEach(t => { t = t.replace(/\s*\n\s*/g, ' ').trim(); if (t) paras.push({ text: t }); });
+  return { paras, conf: data.confidence };
+}
+
+/* Real text in a PDF page, grouped into lines and paragraphs. */
+async function textParas(page) {
+  const tc = await page.getTextContent();
+  const lines = []; let cur = null;
+  for (const it of tc.items) {
+    if (!it.str && !it.hasEOL) continue;
+    const size = Math.abs(it.transform[3]) || it.height || 10, x = it.transform[4], y = it.transform[5];
+    if (cur && Math.abs(y - cur.y) <= Math.max(2, cur.size * 0.5)) {
+      const gap = x - cur.end;
+      if (gap > size * 2.5) cur.text += '\t';
+      else if (gap > size * 0.15 && !/\s$/.test(cur.text) && !/^\s/.test(it.str)) cur.text += ' ';
+      cur.text += it.str; cur.end = x + it.width; cur.size = Math.max(cur.size, size);
+    } else {
+      if (cur) lines.push(cur);
+      cur = { text: it.str, y, start: x, end: x + it.width, size };
+    }
+    if (it.hasEOL && cur) { lines.push(cur); cur = null; }
+  }
+  if (cur) lines.push(cur);
+  const clean = lines.map(l => ({ ...l, text: l.text.replace(/^[ ]+|[ ]+$/g, '') })).filter(l => l.text.trim());
+  if (!clean.length) return [];
+  const sizes = clean.map(l => l.size).sort((a, b) => a - b), med = sizes[Math.floor(sizes.length / 2)] || 10;
+  const maxW = Math.max(...clean.map(l => l.end - l.start), 1);
+  const paras = []; let prev = null, para = null;
+  for (const l of clean) {
+    const heading = l.size >= med * 1.3 && l.text.length < 120;
+    const bullet = /^([•▪●○*–-]|\d{1,2}[.)])\s/.test(l.text);
+    const dy = prev ? prev.y - l.y : 0;
+    const join = para && !heading && !para.heading && !bullet && dy > 0 && dy <= l.size * 1.7 && Math.abs(prev.size - l.size) < 1.5
+      && !(prev.end - prev.start < maxW * 0.55 && /[.!?:;।]$/.test(prev.text)) && !l.text.includes('\t') && !prev.text.includes('\t');
+    if (join) para.text += (/[A-Za-z]-$/.test(para.text) ? '' : ' ') + l.text;
+    else { para = { text: l.text, heading }; paras.push(para); }
+    prev = l;
+  }
+  return paras;
+}
+
+async function pageParas(doc, n, mode, lang, label) {
+  const page = await doc.getPage(n);
+  if (mode !== 'ocr') {
+    const paras = await textParas(page);
+    if (mode === 'text' || paras.reduce((s, p) => s + p.text.length, 0) >= 25) return { paras, ocr: false };
+  }
+  const vp = page.getViewport({ scale: 1 });
+  const r = await render(doc, n, Math.min(4, 2400 / Math.max(vp.width, vp.height)));
+  const o = await ocrCanvas(r.canvas, lang, label); r.canvas.width = 0;
+  return { paras: o.paras, ocr: true, conf: o.conf };
+}
+
+const xmlEsc = s => s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const runsXml = t => t.split('\t').map((x, i) => (i ? '<w:r><w:tab/></w:r>' : '') + (x ? `<w:r><w:t xml:space="preserve">${xmlEsc(x)}</w:t></w:r>` : '')).join('');
+
+async function buildDocx(pages, pageBreaks) {
+  const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
+  const body = pages.map((pg, pi) => pg.paras.map((p, k) => `<w:p><w:pPr>${p.heading ? '<w:pStyle w:val="Heading1"/>' : ''}${pi && !k && pageBreaks ? '<w:pageBreakBefore/>' : ''}</w:pPr>${runsXml(p.text)}</w:p>`).join('')).join('');
+  const zip = new JSZip();
+  zip.file('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>');
+  zip.file('_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>');
+  zip.file('word/_rels/document.xml.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>');
+  zip.file('word/styles.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles ${W}><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:eastAsia="Calibri" w:cs="Mangal"/><w:sz w:val="22"/><w:szCs w:val="22"/><w:lang w:val="en-IN" w:eastAsia="en-IN" w:bidi="hi-IN"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="120" w:line="276" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style><w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="240" w:after="120"/></w:pPr><w:rPr><w:b/><w:bCs/><w:sz w:val="32"/><w:szCs w:val="32"/></w:rPr></w:style></w:styles>`);
+  zip.file('word/document.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ${W}><w:body>${body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>`);
+  return zip.generateAsync({ type: 'blob', mimeType: DOCX_MIME, compression: 'DEFLATE' });
+}
+
+const LANGS = [['eng', 'English'], ['hin+eng', 'Hindi + English'], ['hin', 'Hindi only']];
+const stopBtn = () => h('button', { type: 'button', className: 'mini', hidden: true, onclick: () => { stopFlag = true; say('Stopping after this page…'); } }, 'Stop');
+
+const ocrTools = {
+  'pdf-to-word'() {
+    let src; const info = h('p'), stop = stopBtn();
+    return [dropzone({ accept: 'application/pdf,.pdf', label: 'Choose a PDF (text or scanned)', onFiles: async ([f]) => { src = await openPdf(f); info.textContent = `${f.name}: ${src.doc.numPages} pages, ${size(f.size)}`; } }), info,
+      h('div', { className: 'row' }, field('Language of the document', select('lang', LANGS)),
+        field('How to read pages', select('mode', [['auto', 'Automatic: text pages directly, scanned pages with OCR'], ['ocr', 'Use OCR on every page'], ['text', 'Text only, skip OCR']])),
+        field('Pages (blank = all)', input('ranges', 'text')), field('Page breaks', select('pb', [['yes', 'Keep a break between PDF pages'], ['no', 'Continuous text']]))),
+      action('Convert to Word', async () => {
+        if (!src) fail('Choose a PDF first.');
+        const n = src.doc.numPages, idx = val('ranges').trim() ? parseRanges(val('ranges'), n).flat() : Array.from({ length: n }, (_, i) => i);
+        if (idx.length > 300) fail('Please convert at most 300 pages at a time.');
+        const pages = [], confs = []; let ocrCount = 0; stop.hidden = false;
+        try {
+          for (const [k, i] of idx.entries()) {
+            stopped(); const label = `Page ${k + 1} of ${idx.length}`; say(label + '…');
+            const r = await pageParas(src.doc, i + 1, val('mode'), val('lang'), label);
+            if (r.ocr) { ocrCount++; if (ocrCount > 40) fail('OCR is limited to 40 pages at a time in the browser. Choose a range such as 1-40.'); if (r.conf != null) confs.push(r.conf); }
+            pages.push(r);
+          }
+        } finally { stop.hidden = true; stopFlag = false; }
+        if (!pages.some(p => p.paras.length)) fail('No text was found. If the pages are scans, set "How to read pages" to OCR.');
+        offer(await buildDocx(pages, val('pb') === 'yes'), stem(src.file) + '.docx', DOCX_MIME);
+        const avg = confs.length ? ` OCR confidence averaged ${Math.round(confs.reduce((a, b) => a + b, 0) / confs.length)}%.` : '';
+        say(`Done. ${pages.length - ocrCount} page(s) read as text and ${ocrCount} with OCR.${avg} Open the file in Word and proofread it.`);
+      }), stop];
+  },
+
+  ocr() {
+    let src = null, imgs = []; const info = h('p'), stop = stopBtn();
+    return [dropzone({ accept: 'application/pdf,.pdf,image/jpeg,image/png,image/webp', multiple: true, label: 'Choose a scanned PDF or images', onFiles: async fl => {
+      const pdf = fl.find(f => /pdf$/i.test(f.type) || /\.pdf$/i.test(f.name));
+      if (pdf) { src = await openPdf(pdf); imgs = []; info.textContent = `${pdf.name}: ${src.doc.numPages} pages`; }
+      else { src = null; imgs = fl.filter(f => f.type.startsWith('image/')); if (!imgs.length) fail('Choose a PDF or an image.'); info.textContent = `${imgs.length} image(s) ready`; }
+    } }), info,
+      h('div', { className: 'row' }, field('Language', select('lang', LANGS)), field('PDF pages (blank = all)', input('ranges', 'text'))),
+      action('Extract text with OCR', async () => {
+        if (!src && !imgs.length) fail('Choose a scanned PDF or an image first.');
+        const parts = [], confs = []; stop.hidden = false;
+        try {
+          if (src) {
+            const n = src.doc.numPages, idx = val('ranges').trim() ? parseRanges(val('ranges'), n).flat() : Array.from({ length: n }, (_, i) => i);
+            if (idx.length > 40) fail('OCR is limited to 40 pages at a time in the browser. Choose a range such as 1-40.');
+            for (const [k, i] of idx.entries()) { stopped(); const label = `Page ${k + 1} of ${idx.length}`; say(label + '…'); const r = await pageParas(src.doc, i + 1, 'ocr', val('lang'), label); parts.push(r.paras.map(p => p.text).join('\n\n')); if (r.conf != null) confs.push(r.conf); }
+          } else {
+            for (const [k, f] of imgs.entries()) {
+              stopped(); const label = `Image ${k + 1} of ${imgs.length}`; say(label + '…');
+              const bmp = await createImageBitmap(f, { imageOrientation: 'from-image' }), long = Math.max(bmp.width, bmp.height), s = long < 1000 ? 2 : long > 3500 ? 3500 / long : 1;
+              const c = h('canvas', { width: Math.round(bmp.width * s), height: Math.round(bmp.height * s) }), x = c.getContext('2d');
+              x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(bmp, 0, 0, c.width, c.height); bmp.close();
+              const r = await ocrCanvas(c, val('lang'), label); parts.push((imgs.length > 1 ? `----- ${f.name} -----\n` : '') + r.paras.map(p => p.text).join('\n\n')); confs.push(r.conf);
+            }
+          }
+        } finally { stop.hidden = true; stopFlag = false; }
+        const all = parts.join('\n\n----- next page -----\n\n').trim();
+        if (!all) fail('No text could be read. Try a sharper, straighter scan or choose the right language.');
+        offer(new Blob([all], { type: 'text/plain;charset=utf-8' }), (src ? stem(src.file) : 'ocr-text') + '.txt');
+        out.append(h('textarea', { readOnly: true, rows: 10, value: all.slice(0, 6000) + (all.length > 6000 ? '\n… (preview shortened, the download has everything)' : ''), ariaLabel: 'Text preview' }));
+        const avg = confs.length ? Math.round(confs.reduce((a, b) => a + b, 0) / confs.length) : 0;
+        say(`Done. OCR confidence averaged ${avg}%. Proofread numbers and names against the original.`);
+      }), stop];
+  },
+};
+
 /* ---------- tools ---------- */
 const tools = {
   merge() {
@@ -259,37 +495,103 @@ const tools = {
   },
 
   redact() {
-    let src, n = 1, boxes = {}; const stageWrap = h('div'); const nav = h('p');
-    async function show() {
-      const r = await render(src.doc, n, 1.3);
-      const stage = h('div', { className: 'stage' }, r.canvas);
-      const add = b => {
-        const el = h('div', { className: 'box' });
-        Object.assign(el.style, { left: b.x * 100 + '%', top: b.y * 100 + '%', width: b.w * 100 + '%', height: b.h * 100 + '%' });
-        stage.append(el); return el;
-      };
-      (boxes[n] ||= []).forEach(add);
-      let start, live;
-      const pos = e => { const q = stage.getBoundingClientRect(); return [Math.min(1, Math.max(0, (e.clientX - q.left) / q.width)), Math.min(1, Math.max(0, (e.clientY - q.top) / q.height))]; };
-      const rect = e => { const [x, y] = pos(e); return { x: Math.min(x, start[0]), y: Math.min(y, start[1]), w: Math.abs(x - start[0]), h: Math.abs(y - start[1]) }; };
-      stage.addEventListener('pointerdown', e => { e.preventDefault(); stage.setPointerCapture(e.pointerId); start = pos(e); live = add({ x: start[0], y: start[1], w: 0, h: 0 }); });
-      stage.addEventListener('pointermove', e => { if (!start) return; const b = rect(e); Object.assign(live.style, { left: b.x * 100 + '%', top: b.y * 100 + '%', width: b.w * 100 + '%', height: b.h * 100 + '%' }); });
-      stage.addEventListener('pointerup', e => { if (!start) return; const b = rect(e); start = null; if (b.w > 0.005 && b.h > 0.005) boxes[n].push(b); else live.remove(); });
-      stageWrap.replaceChildren(stage);
-      nav.replaceChildren(
-        h('button', { type: 'button', className: 'mini', onclick: () => { if (n > 1) { n--; show(); } } }, '← Previous'),
-        ` Page ${n} of ${src.doc.numPages} `,
-        h('button', { type: 'button', className: 'mini', onclick: () => { if (n < src.doc.numPages) { n++; show(); } } }, 'Next →'), ' ',
-        h('button', { type: 'button', className: 'mini', onclick: () => { boxes[n].pop(); show(); } }, 'Undo box'));
+    let src, n = 1, boxes = {}, sel = null, clip = null, cur = 'black'; const hist = [], redo = []; let curCol = '#7c3aed';
+    const stageWrap = h('div'), nav = h('p'), note = h('p', { className: 'gate-note' });
+    let ov = null, base = null;
+    const snap = () => JSON.stringify(boxes);
+    hist.push('{}');
+    const commit = () => { const s = snap(); if (s !== hist[hist.length - 1]) { hist.push(s); redo.length = 0; if (hist.length > 80) hist.shift(); } paint(); };
+    const restore = s => { boxes = JSON.parse(s); sel = null; paint(); };
+    const undo = () => { if (hist.length > 1) { redo.push(hist.pop()); restore(hist[hist.length - 1]); } };
+    const redoIt = () => { if (redo.length) { const s = redo.pop(); hist.push(s); restore(s); } };
+    const list = () => (boxes[n] ||= []);
+    const styleSel = select('mask', MASKS), colIn = input('maskcolor', 'color', curCol);
+    styleSel.addEventListener('change', () => { cur = styleSel.value; if (sel && sel.page === n && list()[sel.i]) { list()[sel.i].st = cur; list()[sel.i].col = colIn.value; commit(); } });
+    colIn.addEventListener('input', () => { curCol = colIn.value; if (sel && sel.page === n && list()[sel.i]) { list()[sel.i].col = curCol; paint(); } });
+    colIn.addEventListener('change', () => commit());
+    function paint() {
+      if (!ov) { note.textContent = ''; return; }
+      const x = ov.getContext('2d'), u = ov.width / 600;
+      x.clearRect(0, 0, ov.width, ov.height);
+      list().forEach(b => paintMask(x, base, { x: b.x * ov.width, y: b.y * ov.height, w: b.w * ov.width, h: b.h * ov.height }, b.st, b.col, u, b.seed));
+      if (sel && sel.page === n && list()[sel.i]) {
+        const b = list()[sel.i], X = b.x * ov.width, Y = b.y * ov.height, W = b.w * ov.width, H = b.h * ov.height;
+        x.save(); x.lineWidth = 2 * u; x.strokeStyle = '#fff'; x.strokeRect(X, Y, W, H); x.setLineDash([6 * u, 5 * u]); x.strokeStyle = '#5b3df5'; x.strokeRect(X, Y, W, H);
+        x.setLineDash([]); x.fillStyle = '#fff'; x.strokeStyle = '#5b3df5'; const s = 9 * u; x.fillRect(X + W - s / 2, Y + H - s / 2, s, s); x.strokeRect(X + W - s / 2, Y + H - s / 2, s, s); x.restore();
+      }
+      const total = Object.values(boxes).reduce((a, b) => a + b.length, 0);
+      note.textContent = `${list().length} mask(s) on this page, ${total} in total.` + (sel ? ' One is selected: drag to move, drag the corner to resize, Delete removes it.' : '');
     }
-    return [dropzone({ accept: 'application/pdf,.pdf', label: 'Choose a PDF', onFiles: async ([f]) => { src = await openPdf(f); n = 1; boxes = {}; await show(); } }),
-      h('p', {}, 'Drag on the page to black out text, numbers or photos.'), nav, stageWrap,
+    function show() {
+      return render(src.doc, n, 1.3).then(r => {
+        base = r.canvas;
+        ov = h('canvas', { className: 'ov', width: r.canvas.width, height: r.canvas.height });
+        const stage = h('div', { className: 'stage' }, r.canvas, ov);
+        let mode = null, start, orig, grab;
+        const pos = e => { const q = stage.getBoundingClientRect(); return [Math.min(1, Math.max(0, (e.clientX - q.left) / q.width)), Math.min(1, Math.max(0, (e.clientY - q.top) / q.height))]; };
+        stage.addEventListener('pointerdown', e => {
+          e.preventDefault(); stage.setPointerCapture(e.pointerId); const [px, py] = pos(e), L = list();
+          const q = stage.getBoundingClientRect(), hx = 14 / q.width, hy = 14 / q.height;
+          const s = sel && sel.page === n ? L[sel.i] : null;
+          if (s && Math.abs(px - (s.x + s.w)) < hx && Math.abs(py - (s.y + s.h)) < hy) { mode = 'resize'; orig = { ...s }; start = [px, py]; return; }
+          for (let i = L.length - 1; i >= 0; i--) { const b = L[i]; if (px >= b.x && px <= b.x + b.w && py >= b.y && py <= b.y + b.h) { sel = { page: n, i }; mode = 'move'; orig = { ...b }; start = [px, py]; paint(); return; } }
+          sel = null; mode = 'draw'; start = [px, py]; L.push({ x: px, y: py, w: 0, h: 0, st: cur, col: colIn.value, seed: Math.floor(Math.random() * 1e9) }); sel = { page: n, i: L.length - 1, fresh: true }; paint();
+        });
+        stage.addEventListener('pointermove', e => {
+          if (!mode) return; const [px, py] = pos(e), b = list()[sel.i];
+          if (mode === 'draw') Object.assign(b, { x: Math.min(px, start[0]), y: Math.min(py, start[1]), w: Math.abs(px - start[0]), h: Math.abs(py - start[1]) });
+          else if (mode === 'move') { b.x = Math.min(1 - b.w, Math.max(0, orig.x + px - start[0])); b.y = Math.min(1 - b.h, Math.max(0, orig.y + py - start[1])); }
+          else { b.w = Math.max(0.01, Math.min(1 - b.x, orig.w + px - start[0])); b.h = Math.max(0.01, Math.min(1 - b.y, orig.h + py - start[1])); }
+          paint();
+        });
+        const end = () => {
+          if (!mode) return; const L = list(), b = L[sel.i];
+          if (mode === 'draw' && (b.w < 0.005 || b.h < 0.005)) { L.pop(); sel = null; }
+          else if (mode === 'draw') delete sel.fresh;
+          mode = null; commit();
+        };
+        stage.addEventListener('pointerup', end); stage.addEventListener('pointercancel', end);
+        stageWrap.replaceChildren(stage); paint();
+        nav.replaceChildren(
+          h('button', { type: 'button', className: 'mini', onclick: () => go(n - 1) }, '← Previous'), ` Page ${n} of ${src.doc.numPages} `,
+          h('button', { type: 'button', className: 'mini', onclick: () => go(n + 1) }, 'Next →'));
+      });
+    }
+    const go = k => { if (src && k >= 1 && k <= src.doc.numPages) { n = k; sel = null; show(); } };
+    const del = () => { if (sel && sel.page === n) { list().splice(sel.i, 1); sel = null; commit(); } };
+    const copy = () => { if (sel && sel.page === n && list()[sel.i]) { clip = { ...list()[sel.i] }; return true; } };
+    const paste = () => { if (!clip || !src) return; const b = { ...clip, seed: Math.floor(Math.random() * 1e9) }; b.x = Math.min(1 - b.w, b.x + 0.02); b.y = Math.min(1 - b.h, b.y + 0.02); clip = { ...b }; list().push(b); sel = { page: n, i: list().length - 1 }; commit(); };
+    if (!window.__redactKeys) {
+      window.__redactKeys = true;
+      document.addEventListener('keydown', e => {
+        if (!src || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName) && document.activeElement.type !== 'range' && document.activeElement.type !== 'color') return;
+        const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey; let ok = true;
+        if (mod && k === 'z') (e.shiftKey ? redoIt : undo)();
+        else if (mod && k === 'y') redoIt();
+        else if (mod && k === 'c') ok = copy();
+        else if (mod && k === 'x') { if (copy()) del(); else ok = false; }
+        else if (mod && k === 'v') { if (clip) paste(); else ok = false; }
+        else if (k === 'delete' || k === 'backspace') { if (sel) del(); else ok = false; }
+        else if (k === 'escape') { sel = null; paint(); }
+        else if (k.startsWith('arrow') && sel && sel.page === n && list()[sel.i]) { const d = e.shiftKey ? 0.01 : 0.002, b = list()[sel.i]; if (k === 'arrowleft') b.x = Math.max(0, b.x - d); if (k === 'arrowright') b.x = Math.min(1 - b.w, b.x + d); if (k === 'arrowup') b.y = Math.max(0, b.y - d); if (k === 'arrowdown') b.y = Math.min(1 - b.h, b.y + d); commit(); }
+        else ok = false;
+        if (ok) e.preventDefault();
+      });
+    }
+    const btn = (t, fn) => h('button', { type: 'button', className: 'mini', onclick: fn }, t);
+    return [dropzone({ accept: 'application/pdf,.pdf', label: 'Choose a PDF', onFiles: async ([f]) => { src = await openPdf(f); n = 1; boxes = {}; sel = null; hist.length = 1; redo.length = 0; await show(); } }),
+      h('div', { className: 'row' }, field('Mask style', styleSel), field('Colour (for “Custom colour” and stripes)', colIn)),
+      h('p', {}, 'Drag on the page to cover text, numbers or photos. Click a mask to select it, then move, resize, copy or delete it.'),
+      h('p', { className: 'gate-note' }, 'Shortcuts: Ctrl+Z undo, Ctrl+Y redo, Ctrl+C / Ctrl+V copy and paste a mask, Delete removes it, arrow keys nudge it. Solid, Scratch card, Checker, Stripes and Colour blocks cover completely; Mosaic only blurs, so use a solid style for passwords and ID numbers.'),
+      h('div', { className: 'btnrow' }, btn('↶ Undo', undo), btn('↷ Redo', redoIt), btn('Copy', copy), btn('Paste', paste), btn('Delete', del), btn('Clear this page', () => { if (list().length) { boxes[n] = []; sel = null; commit(); } })),
+      nav, note, stageWrap,
       action('Apply redaction', async () => {
         if (!src) fail('Choose a PDF first.');
-        if (!Object.values(boxes).some(b => b.length)) fail('Draw at least one black box first.');
+        if (!Object.values(boxes).some(b => b.length)) fail('Draw at least one mask first.');
         offer(await flatten(src, 2, 0.88, (c, p) => {
-          const x = c.getContext('2d'); x.fillStyle = '#000';
-          (boxes[p] || []).forEach(b => x.fillRect(b.x * c.width, b.y * c.height, b.w * c.width, b.h * c.height));
+          const x = c.getContext('2d'), copyC = h('canvas', { width: c.width, height: c.height }), u = c.width / 600;
+          copyC.getContext('2d').drawImage(c, 0, 0);
+          (boxes[p] || []).forEach(b => paintMask(x, copyC, { x: b.x * c.width, y: b.y * c.height, w: b.w * c.width, h: b.h * c.height }, b.st, b.col, u, b.seed));
         }), stem(src.file) + '-redacted.pdf');
         say('Done. Every page was rebuilt as an image. Open the file and check it before sharing.');
       })];
@@ -347,20 +649,22 @@ const tools = {
   watermark() {
     let src; const info = h('p');
     return [dropzone({ accept: 'application/pdf,.pdf', label: 'Choose your own PDF', onFiles: async ([f]) => { src = await openPdf(f); info.textContent = `${f.name}: ${src.doc.numPages} pages`; } }), info,
-      h('div', { className: 'row' }, field('Watermark text', input('wm', 'text', 'DRAFT', { maxLength: 60 })), field('Colour', select('color', [['#c1121f', 'Red'], ['#444444', 'Grey'], ['#1d4ed8', 'Blue']])),
+      h('div', { className: 'row' }, field('Watermark text', input('wm', 'text', 'DRAFT', { maxLength: 60 })), field('Colour', input('color', 'color', '#c1121f')),
+        field('Font', select('wmfont', [['bold 120px sans-serif', 'Sans bold'], ['bold 120px serif', 'Serif bold'], ['bold 110px monospace', 'Typewriter'], ...SIGN_FONTS.map(f => [`120px "${f[1]}", cursive`, f[1].replace(' (Hindi + English)', ' (Hindi)')])])),
         field('Position', select('pos', [['diag', 'Diagonal, centre'], ['tile', 'Repeated'], ['top', 'Top'], ['bottom', 'Bottom']]))),
-      field('Opacity', input('op', 'range', '0.22', { min: 0.05, max: 0.8, step: 0.01 })),
+      h('div', { className: 'row' }, field('Opacity', input('op', 'range', '0.22', { min: 0.05, max: 0.8, step: 0.01 })), field('Size', input('wmsize', 'range', '100', { min: 30, max: 120 })), field('Angle (diagonal and repeated)', input('wmang', 'range', '40', { min: 0, max: 90 }))),
       action('Add watermark', async () => {
         if (!src) fail('Choose a PDF first.');
         const text = val('wm').trim(); if (!text) fail('Type the watermark text.');
         const pdf = await PDFDocument.load(src.bytes);
-        const png = await pdf.embedPng(textImage(text, 'bold 120px sans-serif', val('color')).toDataURL('image/png'));
+        await loadAllFonts();
+        const png = await pdf.embedPng(textImage(text, val('wmfont'), val('color')).toDataURL('image/png'));
         const opacity = +val('op'), pos = val('pos');
         for (const page of pdf.getPages()) {
           const box = page.getCropBox(), rot = ((page.getRotation().angle % 360) + 360) % 360;
           const [W, H] = rot % 180 ? [box.height, box.width] : [box.width, box.height];
-          const w = W * (pos === 'diag' ? 0.8 : pos === 'tile' ? 0.34 : 0.45), hh = w * png.height / png.width;
-          const tilt = pos === 'diag' || pos === 'tile' ? 40 : 0;
+          const w = W * (pos === 'diag' ? 0.8 : pos === 'tile' ? 0.34 : 0.45) * +val('wmsize') / 100, hh = w * png.height / png.width;
+          const tilt = pos === 'diag' || pos === 'tile' ? +val('wmang') : 0;
           /* (cx, cy) is in the page as the reader sees it */
           const put = (cx, cy) => {
             const [ux, uy] = rot === 90 ? [box.width - cy, cx] : rot === 180 ? [box.width - cx, box.height - cy] : rot === 270 ? [cy, box.height - cx] : [cx, cy];
@@ -375,60 +679,118 @@ const tools = {
   },
 
   sign() {
-    let src, n = 1, sig = null, place = null; const stageWrap = h('div'), nav = h('p'), preview = h('p');
+    let src, n = 1, base = null, place = null, mode = 'type', fontKey = 'dancing', rawUpload = null; const stageWrap = h('div'), nav = h('p'), preview = h('p', { className: 'gate-note' });
+    let sig = null; const strokes = [];
     const pad = h('canvas', { className: 'pad', width: 500, height: 180, ariaLabel: 'Signature drawing area' });
-    const px = pad.getContext('2d'); let drawing = false, inked = false;
+    const px = pad.getContext('2d'); let drawing = false;
+    const colIn = input('sigcol', 'color', '#0a1f6b'), penIn = input('pen', 'range', '3', { min: 1, max: 10, step: 0.5 });
+    const typed = input('typed', 'text', '', { maxLength: 40, placeholder: 'Type your name' });
+    const rot = input('rot', 'range', '0', { min: -30, max: 30, step: 1 });
+    const sw = input('sw', 'range', '25', { min: 8, max: 70 });
+    const line = input('uline', 'checkbox'), dt = input('sdate', 'checkbox'), nobg = input('nobg', 'checkbox'); nobg.checked = true;
     const at = e => { const q = pad.getBoundingClientRect(); return [(e.clientX - q.left) * 500 / q.width, (e.clientY - q.top) * 180 / q.height]; };
-    pad.addEventListener('pointerdown', e => { drawing = true; pad.setPointerCapture(e.pointerId); px.beginPath(); px.moveTo(...at(e)); });
-    pad.addEventListener('pointermove', e => { if (!drawing) return; px.lineWidth = 3; px.lineCap = 'round'; px.strokeStyle = '#0a1f6b'; px.lineTo(...at(e)); px.stroke(); inked = true; });
-    pad.addEventListener('pointerup', () => { drawing = false; if (inked) use(trim(pad)); });
+    const redrawPad = () => {
+      px.clearRect(0, 0, 500, 180); px.lineCap = px.lineJoin = 'round'; px.strokeStyle = colIn.value; px.lineWidth = +penIn.value;
+      for (const s of strokes) { px.beginPath(); s.forEach((p, i) => i ? px.lineTo(...p) : px.moveTo(...p)); if (s.length === 1) px.lineTo(s[0][0] + .1, s[0][1]); px.stroke(); }
+    };
+    pad.addEventListener('pointerdown', e => { drawing = true; pad.setPointerCapture(e.pointerId); strokes.push([at(e)]); redrawPad(); });
+    pad.addEventListener('pointermove', e => { if (!drawing) return; strokes[strokes.length - 1].push(at(e)); redrawPad(); });
+    pad.addEventListener('pointerup', () => { drawing = false; refresh(); });
     function trim(c) {
       const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
       let x0 = c.width, y0 = c.height, x1 = 0, y1 = 0;
       for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) if (d[(y * c.width + x) * 4 + 3] > 10) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
-      if (x1 <= x0 || y1 <= y0) return c;
-      const t = h('canvas', { width: x1 - x0 + 9, height: y1 - y0 + 9 });
-      t.getContext('2d').drawImage(c, x0 - 4, y0 - 4, t.width, t.height, 0, 0, t.width, t.height);
+      if (x1 <= x0 || y1 <= y0) return null;
+      const t = h('canvas', { width: x1 - x0 + 17, height: y1 - y0 + 17 });
+      t.getContext('2d').drawImage(c, x0 - 8, y0 - 8, t.width, t.height, 0, 0, t.width, t.height);
       return t;
     }
-    function use(canvas) { sig = canvas; preview.textContent = 'Signature ready. Now click on the page where it should go.'; mark(); }
+    function makeBase() {
+      if (mode === 'draw') return strokes.length ? trim(pad) : null;
+      if (mode === 'type') { const t = typed.value.trim(); if (!t) return null; const f = SIGN_FONTS.find(f => f[0] === fontKey); return trim(textImage(t, `110px "${f[1]}", cursive`, colIn.value)); }
+      if (!rawUpload) return null;
+      const c = h('canvas', { width: rawUpload.width, height: rawUpload.height }), x = c.getContext('2d'); x.drawImage(rawUpload, 0, 0);
+      if (nobg.checked) { const im = x.getImageData(0, 0, c.width, c.height), d = im.data; for (let i = 0; i < d.length; i += 4) { const l = (d[i] + d[i + 1] + d[i + 2]) / 3; d[i + 3] = l > 225 ? 0 : l > 170 ? Math.round(d[i + 3] * (225 - l) / 55) : d[i + 3]; } x.putImageData(im, 0, 0); }
+      return trim(c);
+    }
+    function compose() {
+      base = makeBase(); if (!base) return null;
+      const bw = base.width, bh = base.height, fs = Math.max(14, Math.round(bh * 0.22)), label = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+      const extra = (line.checked ? Math.round(bh * 0.08) + 6 : 0) + (dt.checked ? fs + 8 : 0);
+      const c = h('canvas', { width: Math.max(bw, dt.checked ? Math.round(fs * 7) : 0), height: bh + extra }), x = c.getContext('2d');
+      x.drawImage(base, Math.round((c.width - bw) / 2), 0); let y = bh;
+      if (line.checked) { x.strokeStyle = colIn.value; x.lineWidth = Math.max(2, bh * 0.018); x.beginPath(); x.moveTo(4, y + 4); x.lineTo(c.width - 4, y + 4); x.stroke(); y += Math.round(bh * 0.08) + 6; }
+      if (dt.checked) { x.fillStyle = colIn.value; x.font = `${fs}px "Plus Jakarta Sans", sans-serif`; x.textAlign = 'center'; x.textBaseline = 'top'; x.fillText(label, c.width / 2, y + 2); }
+      return c;
+    }
+    function refresh() {
+      sig = compose();
+      preview.textContent = sig ? 'Signature ready. Click the page to place it, drag it to move, drag its corner or use the slider to resize.' : '';
+      mark();
+    }
+    const box = h('div', { className: 'sigbox' }); const img = h('img', { className: 'sig', alt: '' }), handle = h('span', { className: 'sighandle' });
+    box.append(img, handle);
     function mark() {
       const stage = stageWrap.firstChild; if (!stage) return;
-      stage.querySelector('.sig')?.remove();
+      box.remove();
       if (!sig || !place || place.page !== n) return;
-      const w = +val('sw') / 100, img = h('img', { className: 'sig', src: sig.toDataURL(), alt: '' });
-      Object.assign(img.style, { width: w * 100 + '%', left: (place.x - w / 2) * 100 + '%', top: place.y * 100 + '%', transform: 'translateY(-50%)' });
-      stage.append(img);
+      const w = +sw.value / 100; img.src = sig.toDataURL();
+      Object.assign(box.style, { width: w * 100 + '%', left: (place.x - w / 2) * 100 + '%', top: place.y * 100 + '%', transform: `translateY(-50%) rotate(${-rot.value}deg)` });
+      stage.append(box);
     }
+    box.addEventListener('pointerdown', e => {
+      e.preventDefault(); e.stopPropagation(); box.setPointerCapture(e.pointerId);
+      const stage = stageWrap.firstChild, q = stage.getBoundingClientRect(), resize = e.target === handle, x0 = e.clientX, y0 = e.clientY, p0 = { ...place }, w0 = +sw.value;
+      const mv = ev => {
+        if (resize) { sw.value = Math.max(8, Math.min(70, w0 + (ev.clientX - x0) / q.width * 200)); }
+        else { place.x = Math.min(1, Math.max(0, p0.x + (ev.clientX - x0) / q.width)); place.y = Math.min(1, Math.max(0, p0.y + (ev.clientY - y0) / q.height)); }
+        mark();
+      };
+      const up = () => { box.removeEventListener('pointermove', mv); box.removeEventListener('pointerup', up); };
+      box.addEventListener('pointermove', mv); box.addEventListener('pointerup', up);
+    });
     async function show() {
       const r = await render(src.doc, n, 1.3);
       const stage = h('div', { className: 'stage' }, r.canvas);
-      stage.addEventListener('click', e => { const q = stage.getBoundingClientRect(); place = { page: n, x: (e.clientX - q.left) / q.width, y: (e.clientY - q.top) / q.height }; mark(); });
+      stage.addEventListener('click', e => { if (e.target.closest('.sigbox')) return; const q = stage.getBoundingClientRect(); place = { page: n, x: (e.clientX - q.left) / q.width, y: (e.clientY - q.top) / q.height }; mark(); });
       stageWrap.replaceChildren(stage); mark();
       nav.replaceChildren(h('button', { type: 'button', className: 'mini', onclick: () => { if (n > 1) { n--; show(); } } }, '← Previous'), ` Page ${n} of ${src.doc.numPages} `,
         h('button', { type: 'button', className: 'mini', onclick: () => { if (n < src.doc.numPages) { n++; show(); } } }, 'Next →'));
     }
-    const sw = input('sw', 'range', '25', { min: 8, max: 60 }); sw.addEventListener('input', mark);
+    [colIn, penIn, line, dt, nobg].forEach(e => e.addEventListener('input', () => { if (e === colIn || e === penIn) redrawPad(); refresh(); }));
+    typed.addEventListener('input', refresh); rot.addEventListener('input', mark); sw.addEventListener('input', mark);
     const upload = input('sigfile', 'file', '', { accept: 'image/png,image/jpeg' });
-    upload.addEventListener('change', async () => { const f = upload.files[0]; if (!f) return; const b = await createImageBitmap(f); const c = h('canvas', { width: b.width, height: b.height }); c.getContext('2d').drawImage(b, 0, 0); use(c); });
-    const typed = input('typed', 'text', '', { maxLength: 40 });
-    typed.addEventListener('input', () => { if (typed.value.trim()) use(textImage(typed.value.trim(), 'italic 64px cursive', '#0a1f6b')); });
+    upload.addEventListener('change', async () => { const f = upload.files[0]; if (!f) return; rawUpload = await createImageBitmap(f); refresh(); });
+    const fontGrid = h('div', { className: 'fontgrid', role: 'radiogroup', ariaLabel: 'Signature style' });
+    const fontBtns = SIGN_FONTS.map(f => { const b = h('button', { type: 'button', className: 'fbtn', role: 'radio', title: f[1], onclick: () => { fontKey = f[0]; fontBtns.forEach(x => x.setAttribute('aria-checked', x === b)); refresh(); } }, h('span', { style: `font-family:"${f[1]}",cursive` }, 'Your Name'), h('small', {}, f[1].replace(' (Hindi + English)', ' · हिंदी'))); b.setAttribute('aria-checked', f[0] === fontKey); fontGrid.append(b); return b; });
+    const sync = () => { const t = typed.value.trim() || 'Your Name'; fontBtns.forEach((b, i) => { b.firstChild.textContent = t; }); };
+    typed.addEventListener('input', sync);
+    loadAllFonts().then(() => refresh());
+    const panes = { type: h('div', {}, field('Your name (Hindi works with the “Hindi” styles)', typed), h('p', { className: 'gate-note' }, 'Choose a style:'), fontGrid),
+      draw: h('div', {}, h('p', {}, 'Draw with your finger, mouse or pen:'), pad, h('div', { className: 'row' }, field('Pen thickness', penIn)),
+        h('button', { type: 'button', className: 'mini', onclick: () => { strokes.length = 0; redrawPad(); refresh(); } }, 'Clear'), ' ', h('button', { type: 'button', className: 'mini', onclick: () => { strokes.pop(); redrawPad(); refresh(); } }, 'Undo stroke')),
+      upload: h('div', {}, field('Photo or scan of your signature (PNG or JPG)', upload), h('label', { className: 'chk' }, nobg, ' Make the white background transparent')) };
+    const tabs = h('div', { className: 'btnrow', role: 'tablist' });
+    const tabBtns = { type: 'Type it', draw: 'Draw it', upload: 'Upload image' };
+    const setMode = m => { mode = m; Object.entries(panes).forEach(([k, p]) => p.hidden = k !== m); [...tabs.children].forEach(b => b.setAttribute('aria-pressed', b.dataset.m === m)); refresh(); };
+    Object.entries(tabBtns).forEach(([k, t]) => tabs.append(h('button', { type: 'button', className: 'chip', 'data-m': k, onclick: () => setMode(k) }, t)));
+    Object.values(panes).forEach(p => p.hidden = true); panes.type.hidden = false; tabs.children[0].setAttribute('aria-pressed', 'true');
     return [dropzone({ accept: 'application/pdf,.pdf', label: 'Choose a PDF to sign', onFiles: async ([f]) => { src = await openPdf(f); n = 1; place = null; await show(); } }),
-      h('h3', {}, '1. Create your signature'), h('p', {}, 'Draw it here:'), pad,
-      h('button', { type: 'button', className: 'mini', onclick: () => { px.clearRect(0, 0, 500, 180); inked = false; sig = null; preview.textContent = ''; mark(); } }, 'Clear'),
-      h('div', { className: 'row' }, field('…or type your name', typed), field('…or upload an image', upload), field('Signature width', sw)), preview,
-      h('h3', {}, '2. Click the page to place it'), nav, stageWrap,
+      h('h3', {}, '1. Create your signature'), tabs, panes.type, panes.draw, panes.upload,
+      h('div', { className: 'row' }, field('Ink colour', colIn), field('Size on page', sw), field('Tilt (degrees)', rot)),
+      h('div', { className: 'btnrow' }, h('label', { className: 'chk' }, line, ' Line under signature'), h('label', { className: 'chk' }, dt, ' Add today’s date')), preview,
+      h('h3', {}, '2. Click the page to place it'), field('Put it on', select('applyto', [['this', 'This page only'], ['all', 'Every page'], ['first', 'First page'], ['last', 'Last page']])), nav, stageWrap,
       action('Save signed PDF', async () => {
         if (!src) fail('Choose a PDF first.');
-        if (!sig) fail('Draw, type or upload your signature first.');
+        if (!sig) fail('Type, draw or upload your signature first.');
         if (!place) fail('Click on the page to choose where the signature goes.');
-        const pdf = await PDFDocument.load(src.bytes), page = pdf.getPage(place.page - 1);
-        const png = await pdf.embedPng(sig.toDataURL('image/png'));
-        const view = (await src.doc.getPage(place.page)).getViewport({ scale: 1 });
-        const w = view.width * +val('sw') / 100, hh = w * png.height / png.width;
-        const left = place.x * view.width - w / 2, bottom = place.y * view.height + hh / 2;
-        const [x, y] = view.convertToPdfPoint(left, bottom);
-        page.drawImage(png, { x, y, width: w, height: hh, rotate: degrees(view.rotation) });
+        const pdf = await PDFDocument.load(src.bytes), png = await pdf.embedPng(sig.toDataURL('image/png')), total = src.doc.numPages, ap = val('applyto');
+        const pages = ap === 'all' ? Array.from({ length: total }, (_, i) => i + 1) : ap === 'first' ? [1] : ap === 'last' ? [total] : [place.page];
+        for (const p of pages) {
+          const view = (await src.doc.getPage(p)).getViewport({ scale: 1 }), w = view.width * +sw.value / 100, hh = w * png.height / png.width;
+          const [cx, cy] = view.convertToPdfPoint(place.x * view.width, place.y * view.height), ang = (+rot.value + view.rotation) * Math.PI / 180;
+          pdf.getPage(p - 1).drawImage(png, { x: cx - (w / 2) * Math.cos(ang) + (hh / 2) * Math.sin(ang), y: cy - (w / 2) * Math.sin(ang) - (hh / 2) * Math.cos(ang), width: w, height: hh, rotate: degrees(ang * 180 / Math.PI) });
+        }
         offer(await pdf.save(), stem(src.file) + '-signed.pdf');
       })];
   },
@@ -630,6 +992,7 @@ const tools = {
 
 };
 
+Object.assign(tools, ocrTools);
 if (!window.PDFLib) say('A required script did not load. Please refresh the page.', true);
 app.replaceChildren(...tools[tool](), statusEl, out,
   h('p', { className: 'receipt' }, 'PRIVACY RECEIPT · File uploads by this tool: none · Processing: this device · Check it yourself: open your browser’s Network tab while the tool runs and see that nothing is uploaded.'));

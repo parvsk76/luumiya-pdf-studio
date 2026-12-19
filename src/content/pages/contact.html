@@ -4,7 +4,14 @@
 <p class="lead">We read every message. This page explains how to reach us and what to include so that we can help you quickly.</p>
 <h2>Contact details</h2>
 <p><strong>{owner}</strong><br>Luumiya<br>{address}<br>Email: <a href="mailto:{email}">{email}</a></p>
-<p>Email is the only support channel. We do not offer telephone or chat support, and we cannot meet visitors in person. We are a small independent project, and we usually reply within a few working days. Messages about privacy requests and copyright complaints are handled first.</p>
+<p>The form below and email are our support channels. We do not offer telephone or chat support, and we cannot meet visitors in person. We are a small independent project, and we usually reply within a few working days. Messages about privacy requests and copyright complaints are handled first.</p>
+<h2>Send us a message</h2>
+<form id="contact-form" class="tool"><div class="row"><label class="f">Your name<input type="text" name="name" required minlength="2" maxlength="60" autocomplete="name"></label>
+<label class="f">Your email<input type="email" name="email" required maxlength="120" autocomplete="email"></label></div>
+<label class="f">Subject<select name="subject" required><option value="">Choose a subject</option><option>Bug report</option><option>Feature request</option><option>Correction to a guide</option><option>Privacy request</option><option>Copyright notice</option><option>Business enquiry</option><option>Other</option></select></label>
+<label class="f">Message<textarea name="message" rows="6" required minlength="20" maxlength="3000"></textarea></label>
+<label class="hp" aria-hidden="true">Leave empty<input type="text" name="website" tabindex="-1" autocomplete="off"></label>
+<button class="btn">Send message</button><p id="contact-msg" class="status" role="status"></p></form>
 <h2>Please do not send your documents</h2>
 <p>Our tools work in your browser precisely so that nobody else has to see your files. For the same reason, please <strong>do not attach identity documents, bank statements, certificates or contracts</strong> to an email. If a tool fails on your file, describe the problem and, if you can, try to reproduce it with a harmless sample file instead. We will never ask for a password, an OTP, a card number or a copy of an identity card.</p>
 <h2>Reporting a bug</h2>

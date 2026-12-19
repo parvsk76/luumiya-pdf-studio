@@ -7,5 +7,27 @@
   "updated": "2026-12-17",
   "adsense_client": "",
   "adsense_slot": "",
-  "google_site_verification": ""
+  "google_site_verification": "",
+  "google_client_id": "",
+  "require_login_for_download": true,
+  "network": [
+    {
+      "name": "Luumiya Studio",
+      "url": "https://studio.luumiya.com/",
+      "tag": "Free AI tools",
+      "desc": "Background remover, image compressor and resizer, and an AI voice cleaner. They run privately in your browser.",
+      "icon": "studio",
+      "c1": "#0ea5e9",
+      "c2": "#8b5cf6"
+    },
+    {
+      "name": "Luumiya Finance",
+      "url": "https://finance.luumiya.com/",
+      "tag": "Stocks and money",
+      "desc": "NSE and BSE stock search, calculators and plain-language guides for Indian investors.",
+      "icon": "finance",
+      "c1": "#10b981",
+      "c2": "#0ea5e9"
+    }
+  ]
 }
