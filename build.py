@@ -86,7 +86,7 @@ def crumbs(*items):
     return nav, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": i + 1, "name": n, "item": BASE + u} for i, (u, n) in enumerate(trail)]}
 
 MENU = "".join(f'<a href="/{t["slug"]}">{tile(t, "sm")}{esc(t["name"])}</a>' for t in TOOLS)
-NAV = f"""<input type="checkbox" id="navcb" aria-label="Toggle menu"><label class="burger" for="navcb" aria-hidden="true"><i></i></label>
+NAV = f"""<input type="checkbox" id="navcb" aria-label="Toggle menu"><label class="burger" for="navcb"><i></i></label>
 <nav class="main" aria-label="Main"><div class="dd"><button type="button" aria-haspopup="true">Tools ▾</button><div class="menu">{MENU}</div></div>
 <a href="/blog">Guides</a><a href="/about">About</a><a href="/account">Account</a>
 <button type="button" class="icon-btn" id="theme" aria-label="Switch light or dark mode"><svg class="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg class="moon" viewBox="0 0 24 24"><path d="M21 13A9 9 0 1 1 11 3a7 7 0 0 0 10 10z"/></svg></button></nav>"""
@@ -196,7 +196,7 @@ def reviews_block():
 <details><summary>Write a review</summary><form id="review-form"><div class="row"><label class="f">Name<input type="text" name="name" required minlength="2" maxlength="40"></label>
 <label class="f">Rating<select name="rating" required><option value="">Choose</option><option value="5">5 – Excellent</option><option value="4">4 – Good</option><option value="3">3 – Average</option><option value="2">2 – Poor</option><option value="1">1 – Bad</option></select></label></div>
 <label class="f">Your experience<textarea name="body" rows="3" required minlength="15" maxlength="600"></textarea></label>
-<label class="hp" aria-hidden="true">Leave empty<input type="text" name="website" tabindex="-1" autocomplete="off"></label>
+<div class="hp" aria-hidden="true"><label>Leave empty<input type="text" name="website" tabindex="-1" autocomplete="off"></label></div>
 <button class="btn">Submit review</button><p id="review-msg" role="status"></p><p><small>Reviews are moderated and shown publicly. No links or private details.</small></p></form></details></section>"""
 
 def build():
@@ -213,7 +213,7 @@ def build():
 <p class="lead">Merge, compress to a KB limit, split, redact, sign, rotate, number pages and convert, right in your browser. Fast on your phone, private by design, and free to use.</p>
 <div class="cta-row"><a class="btn" href="#tools">Explore {n} free tools</a><a class="btn alt" href="/compress-pdf">Compress a PDF</a></div>
 <ul class="badges"><li>No upload</li><li>No watermark</li><li>Works on mobile</li><li>Light &amp; dark mode</li></ul></div>{hero_art()}</section>
-<div class="marq" aria-label="Popular uses"><div>{marq}<span aria-hidden="true"></span>{marq.replace("<span>", '<span aria-hidden="true">')}</div></div>
+<div class="marq" role="group" aria-label="Popular uses"><div>{marq}<span aria-hidden="true"></span>{marq.replace("<span>", '<span aria-hidden="true">')}</div></div>
 <section class="block" id="tools"><h2>Choose a tool</h2><label class="f narrow">Search tools and guides<input type="text" id="q" autocomplete="off" placeholder="e.g. compress to 200kb, photo 50kb, merge"></label><ul id="q-results"></ul>
 <div class="chips" role="group" aria-label="Filter tools">{chips}</div>{tools_grid(TOOLS)}</section>
 <section class="block"><h2>How it works</h2><ol class="steps3"><li class="rv"><b>Pick a tool</b>Open the tool you need. The page loads it into your browser once.</li>

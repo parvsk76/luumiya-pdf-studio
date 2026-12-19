@@ -1322,10 +1322,10 @@ const tools = {
     Object.entries(tabBtns).forEach(([k, t]) => tabs.append(h('button', { type: 'button', className: 'chip', 'data-m': k, onclick: () => setMode(k) }, t)));
     Object.values(panes).forEach(p => p.hidden = true); panes.type.hidden = false; tabs.children[0].setAttribute('aria-pressed', 'true');
     return [dropzone({ accept: 'application/pdf,.pdf', label: 'Choose a PDF to sign', onFiles: async ([f]) => { src = await openPdf(f); n = 1; place = null; await show(); } }),
-      h('h3', {}, '1. Create your signature'), tabs, panes.type, panes.draw, panes.upload,
+      h('h2', { className: 'sub' }, '1. Create your signature'), tabs, panes.type, panes.draw, panes.upload,
       h('div', { className: 'row' }, field('Ink colour', colIn), field('Size on page', sw), field('Tilt (degrees)', rot)),
       h('div', { className: 'btnrow' }, h('label', { className: 'chk' }, line, ' Line under signature'), h('label', { className: 'chk' }, dt, ' Add today’s date')), preview,
-      h('h3', {}, '2. Click the page to place it'), field('Put it on', select('applyto', [['this', 'This page only'], ['all', 'Every page'], ['first', 'First page'], ['last', 'Last page']])), nav, stageWrap,
+      h('h2', { className: 'sub' }, '2. Click the page to place it'), field('Put it on', select('applyto', [['this', 'This page only'], ['all', 'Every page'], ['first', 'First page'], ['last', 'Last page']])), nav, stageWrap,
       action('Save signed PDF', async () => {
         if (!src) fail('Choose a PDF first.');
         if (!sig) fail('Type, draw or upload your signature first.');
@@ -1369,7 +1369,7 @@ const tools = {
       h('div', { className: 'row' }, field('Document type', select('kind', [['INVOICE', 'Invoice'], ['QUOTATION', 'Quotation'], ['PROFORMA INVOICE', 'Proforma invoice'], ['TAX INVOICE', 'Tax invoice']])),
         field('Number', input('num', 'text', 'INV-001')), field('Date', input('date', 'date', today)), field('Currency', select('cur', [['₹', '₹ INR'], ['$', '$ USD'], ['€', '€ EUR'], ['£', '£ GBP']]))),
       h('div', { className: 'row' }, field('From (your name, address, GSTIN)', h('textarea', { id: 'from', rows: 4 })), field('Bill to', h('textarea', { id: 'to', rows: 4 }))),
-      h('h3', {}, 'Items'), rows,
+      h('h2', { className: 'sub' }, 'Items'), rows,
       h('button', { type: 'button', className: 'mini', onclick: () => addRow() }, '+ Add item'),
       h('div', { className: 'row' }, field('Discount (amount)', input('disc', 'number', '0', { min: 0 })), field('Tax rate %', input('tax', 'number', '18', { min: 0, max: 100 })),
         field('Tax type', select('taxmode', [['split', 'CGST + SGST'], ['igst', 'IGST'], ['single', 'Single tax'], ['none', 'No tax']]))),

@@ -27,6 +27,10 @@ for f in pages:
             if m.group(1) in seen:
                 errors.append(f"{name}: duplicate {label} with {seen[m.group(1)]}")
             seen[m.group(1)] = name
+    for m in re.finditer(r"<label\b[^>]*aria-hidden", h):
+        errors.append(f"{name}: aria-hidden on a label (wrap it in a div instead)")
+    for m in re.finditer(r"<div\b(?![^>]*\brole=)[^>]*\baria-label=", h):
+        errors.append(f"{name}: aria-label on a div without a role")
     if len(re.findall(r"<h1[ >]", h)) != 1:
         errors.append(f"{name}: needs exactly one h1")
     for link in re.findall(r'(?:href|src)="(/[^"]*)"', h):

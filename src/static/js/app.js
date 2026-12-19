@@ -70,12 +70,12 @@
     const form = document.createElement('form'); form.id = id; form.className = 'authform';
     form.innerHTML = '<label class="f">Email<input type="email" name="email" required autocomplete="email"></label>'
       + '<label class="f">Password (at least 8 characters)<input type="password" name="password" required minlength="8" autocomplete="current-password"></label>'
-      + '<label class="hp" aria-hidden="true">Leave empty<input type="text" name="website" tabindex="-1" autocomplete="off"></label>'
+      + '<div class="hp" aria-hidden="true"><label>Leave empty<input type="text" name="website" tabindex="-1" autocomplete="off"></label></div>'
       + '<div class="btnrow"><button class="btn" value="login">Log in</button><button class="btn alt" value="signup">Create free account</button></div>'
       + '<p><button type="button" class="linkish" data-forgot>Forgot password?</button></p>';
     const forgot = document.createElement('form'); forgot.hidden = true; forgot.className = 'authform';
     forgot.innerHTML = '<p><strong>Reset your password</strong><br><small>Enter your account email. We will send a link that is valid for one hour.</small></p><label class="f">Email<input type="email" name="email" required autocomplete="email"></label>'
-      + '<label class="hp" aria-hidden="true">Leave empty<input type="text" name="website" tabindex="-1" autocomplete="off"></label><div class="btnrow"><button class="btn">Send reset link</button><button type="button" class="btn alt" data-back>Back</button></div>';
+      + '<div class="hp" aria-hidden="true"><label>Leave empty<input type="text" name="website" tabindex="-1" autocomplete="off"></label></div><div class="btnrow"><button class="btn">Send reset link</button><button type="button" class="btn alt" data-back>Back</button></div>';
     slot.append(form, forgot, msg);
     form.querySelector('[data-forgot]').onclick = () => { forgot.email.value = form.email.value; form.hidden = true; forgot.hidden = false; say(''); };
     forgot.querySelector('[data-back]').onclick = () => { forgot.hidden = true; form.hidden = false; say(''); };
