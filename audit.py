@@ -51,12 +51,12 @@ def words(p):
     t = re.sub(r"<script.*?</script>|<style.*?</style>|<nav class=\"toc\".*?</nav>|<[^>]+>", " ", m.group(0), flags=re.S)
     return len(re.findall(r"[A-Za-z0-9][A-Za-z0-9’'.-]*", html.unescape(t)))
 
-for name in ("about", "contact", "privacy-policy", "terms", "disclaimer"):
+for name in ("about", "contact", "privacy-policy", "terms", "disclaimer", "faq", "editorial-policy"):
     n = words(DIST / f"{name}.html")
     if not 800 <= n <= 1200:
         errors.append(f"{name}: {n} words (need 800-1200)")
 for f in DIST.glob("*.html"):
-    if f.stem in ("index", "404", "account", "admin", "reset-password", "sitemap", "blog", "about", "contact", "privacy-policy", "terms", "disclaimer"):
+    if f.stem in ("index", "404", "account", "admin", "reset-password", "sitemap", "blog", "about", "contact", "privacy-policy", "terms", "disclaimer", "faq", "editorial-policy"):
         continue
     n = words(f)
     if n < 420:

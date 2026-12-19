@@ -92,3 +92,13 @@ Reviews approve करने के लिए `https://luumiya.com/admin` खो
 
 ### Tests ke liye alag config
 `LUUMIYA_SITE=tests/site.test.json python3 build.py` se test build banta hai (Google ID khali, download login ON). Asli deploy ke liye bas `python3 build.py`.
+
+## v3.2 — AdSense-safe update (Hinglish notes)
+
+- **Consent banner** (`src/static/js/consent.js`): jab tak visitor "Allow personalised ads" na chune, non-personalised ads hi chalte hain. Footer ka "Ad choices" button dobara khol deta hai. Banner sirf tab aata hai jab `site.json` me `adsense_client` bhara ho.
+- **Google CMP zaroor on karein**: AdSense account → Privacy & messaging → EEA/UK/Switzerland ka consent message publish karein. Ye hamari site se nahi ho sakta.
+- **Ads nahi dikhte**: contact, privacy-policy, terms, disclaimer, account/admin pages par.
+- **Naye pages**: `/faq`, `/editorial-policy`. **Naye 8 guides** (ab total 24).
+- Tool pages par repeat text hataya; har tool ke liye alag "Where it is useful" aur "How it works" sections (`USES`, `HOW` in `src/content/tools.py`).
+- `scripts/dupcheck.py dist` — pages ke beech repeated sentences check karta hai.
+- Test config: `LUUMIYA_SITE=tests/site.test.json python3 build.py`; ads wala test: `tests/site.ads.json`.

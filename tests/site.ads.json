@@ -1,0 +1,33 @@
+{
+  "name": "Luumiya",
+  "url": "https://luumiya.com",
+  "owner": "Parveen Kumar",
+  "email": "vaniparveenhindi@gmail.com",
+  "address": "Hansi, Haryana, India, 125033",
+  "updated": "2026-12-19",
+  "adsense_client": "ca-pub-0000000000000000",
+  "adsense_slot": "1234567890",
+  "google_site_verification": "",
+  "google_client_id": "",
+  "require_login_for_download": true,
+  "network": [
+    {
+      "name": "Luumiya Studio",
+      "url": "https://studio.luumiya.com/",
+      "tag": "Free AI tools",
+      "desc": "Background remover, image compressor and resizer, and an AI voice cleaner. They run privately in your browser.",
+      "icon": "studio",
+      "c1": "#0ea5e9",
+      "c2": "#8b5cf6"
+    },
+    {
+      "name": "Luumiya Finance",
+      "url": "https://finance.luumiya.com/",
+      "tag": "Stocks and money",
+      "desc": "NSE and BSE stock search, calculators and plain-language guides for Indian investors.",
+      "icon": "finance",
+      "c1": "#10b981",
+      "c2": "#0ea5e9"
+    }
+  ]
+}

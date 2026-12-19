@@ -6,7 +6,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 SRC, DIST = ROOT / "src", ROOT / "dist"
 sys.path.insert(0, str(SRC / "content"))
-from tools import TOOLS, WHY, TIPS  # noqa: E402
+from tools import TOOLS, WHY, TIPS, USES, HOW  # noqa: E402
 from icons import svg as icon, HUES, net_svg  # noqa: E402
 
 CFG = json.loads((Path(os.environ["LUUMIYA_SITE"]) if os.environ.get("LUUMIYA_SITE") else ROOT / "site.json").read_text(encoding="utf-8"))
@@ -104,7 +104,9 @@ def net_strip():
 def footer():
     tl = "".join(f'<li><a href="/{t["slug"]}">{esc(t["name"])}</a></li>' for t in TOOLS)
     gl = "".join(f'<li><a href="/blog/{s}">{esc(GUIDES[s]["title"].split(" (")[0])}</a></li>' for s in FOOT_GUIDES)
-    co = "".join(f'<li><a href="{h}">{n}</a></li>' for h, n in [("/about", "About"), ("/contact", "Contact"), ("/privacy-policy", "Privacy Policy"), ("/terms", "Terms of Service"), ("/disclaimer", "Disclaimer"), ("/blog", "All guides"), ("/sitemap", "Sitemap")])
+    co = "".join(f'<li><a href="{h}">{n}</a></li>' for h, n in [("/about", "About"), ("/contact", "Contact"), ("/privacy-policy", "Privacy Policy"), ("/terms", "Terms of Service"), ("/disclaimer", "Disclaimer"), ("/faq", "FAQ"), ("/editorial-policy", "Editorial policy"), ("/blog", "All guides"), ("/sitemap", "Sitemap")])
+    if ADS:
+        co += '<li><button type="button" class="linkish" data-consent>Ad choices</button></li>'
     nl = "".join(f'<li><a href="{esc(n["url"])}">{esc(n["name"])}</a></li>' for n in CFG.get("network", []))
     nl_col = f'<div><h2>Luumiya network</h2><ul>{nl}</ul></div>' if nl else ""
     return f"""<footer class="bottom"><div class="wrap"><div class="fgrid">
@@ -129,6 +131,7 @@ def page(path, title, desc, body, *, scripts=(), schema=(), index=True, ads=Fals
     if CFG.get("google_client_id"):
         head.append(f'<meta name="luumiya-google" content="{esc(CFG["google_client_id"])}">')
     if ADS and ads:
+        head.append('<script src="/js/consent.js"></script>')
         head.append(f'<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client={esc(CFG["adsense_client"])}" crossorigin="anonymous"></script>')
     for s in schema:
         head.append('<script type="application/ld+json">' + json.dumps({"@context": "https://schema.org", **s}).replace("<", "\\u003c") + "</script>")
@@ -243,9 +246,10 @@ def build():
 <p id="presets"></p>
 <section class="block narrow"><h2>Why use {esc(t["name"])}?</h2><p>{esc(WHY[t["id"]])}</p></section>
 <section class="block"><h2>How to use {esc(t["name"])}</h2><ol class="flow">{li(t["steps"])}</ol></section>
-<section class="block narrow"><h2>How {esc(t["name"])} keeps your file private</h2><p>When you press the button, your browser reads the file from your own device and runs the code that was loaded with this page. The result is built in memory and offered as a download. Nothing is sent to Luumiya or to any other server, and you can confirm that in the Network tab of your browser's developer tools. Because the work happens on your device, speed depends on your phone or computer, and very large files may need more memory. On a shared computer, close the tab and delete the downloaded file when you finish.</p></section>
+<section class="block narrow"><h2>Where {esc(t["name"])} is useful</h2><ul>{li(USES[t["id"]])}</ul></section>
+<section class="block narrow"><h2>How {esc(t["name"])} works and why your file stays private</h2><p>{esc(HOW[t["id"]])}</p><p>Everything above runs on your own device. Nothing is sent to Luumiya or to any other server, and you can confirm that in the Network tab of your browser's developer tools (see <a href="/blog/browser-based-vs-upload-pdf-tools">how to check</a>). Speed depends on your phone or computer.</p></section>
 <section class="block narrow"><h2>Tips for better results</h2><ul>{li(TIPS[t["id"]])}</ul>
-<p class="note"><strong>Before you share the result:</strong> open it, look at every page, and keep your original file. Share only what the other person needs, and delete temporary copies from shared computers.</p></section>
+</section>
 <div class="cols"><section><h2>Good to know</h2><ul class="good">{li(t["limits"])}</ul></section>
 <section class="faq"><h2>Questions</h2>{"".join(f"<details><summary>{esc(q)}</summary><p>{esc(a)}</p></details>" for q, a in t["faq"])}<p>Read our <a href="/privacy-policy">privacy policy</a> and <a href="/disclaimer">disclaimer</a>.</p></section></div>
 {ad()}
@@ -298,7 +302,8 @@ def build():
             toc = '<nav class="toc" aria-label="On this page"><b>On this page</b><ol>' + "".join(f'<li><a href="#s{i}">{re.sub(r"^\d+\. ", "", hd)}</a></li>' for i, hd in enumerate(heads, 1)) + "</ol></nav>"
             body = body.replace("</p>", "</p>" + toc, 1)
         nav, bc = crumbs(("/" + f.stem, re.sub(r" [–-] .*", "", title)))
-        page("/" + f.stem, title, desc, f'{nav}<div class="prose">{body}</div>{ad()}', ads=True, schema=[bc])
+        show_ads = f.stem not in ("contact", "privacy-policy", "terms", "disclaimer")  # no ads on forms and legal pages
+        page("/" + f.stem, title, desc, f'{nav}<div class="prose">{body}</div>{ad() if show_ads else ""}', ads=show_ads, schema=[bc])
 
     # ---------- html sitemap ----------
     sm = ("<h2>Tools</h2><ul class=\"sitemap-list\">" + "".join(f'<li><a href="/{t["slug"]}">{esc(t["name"])}</a></li>' for t in TOOLS) + "</ul>"
