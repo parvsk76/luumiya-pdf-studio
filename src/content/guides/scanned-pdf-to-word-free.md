@@ -25,7 +25,7 @@ The OCR engine is Tesseract, a well-known open-source project, and it is hosted 
 6. Download the file, open it in Word and proofread.
 
 ## What to expect from the result
-The Word file is a **text document**. Paragraphs, headings and line order are kept. Tables become lines of text separated by tabs, and columns may appear one after the other. Images, shapes, headers, footers and exact fonts are not recreated. For a contract, a letter or a report whose words you need to edit, this is usually what you want. For a brochure or a form with a complex layout, treat the output as a draft to reformat.
+The Word file is rebuilt from the position of every piece of text on the page. Page size, headings, font sizes, bold and italic, alignment, bullet lists, tables, two-column pages and pictures are carried over, so a normal letter, report or invoice looks like the PDF. Text colours, shapes, text laid over pictures and unusual fonts may differ, and a scanned table is only as good as the OCR can read it. For a brochure or a form with a complex design, treat the output as a draft to touch up. If you plan to rewrite most of the text, choose the continuous-text layout, which is easier to edit.
 
 OCR accuracy depends on the scan. Sharp pages with dark, clear text give excellent results in English. Small print, faint photocopies, stamps over text and handwriting give errors. Hindi OCR works, but it is less accurate than English, especially with conjunct letters and small matras. The tool reports the average OCR confidence so that you know how much to doubt the output.
 

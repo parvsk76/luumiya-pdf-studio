@@ -30,7 +30,7 @@
   const Auth = window.LuuAuth = {
     state: 'unknown', user: null, listeners: [],
     needsLogin() { return GATE && this.state !== 'in' && this.state !== 'off'; },
-    async require() { await this.ready; if (!this.needsLogin()) return true; return openModal(); },
+    async require() { await this.check(); if (!this.needsLogin()) return true; return openModal(); },
     set(user) {
       this.user = user; this.state = user ? 'in' : 'out'; flag(!!user);
       if (user) {
@@ -41,7 +41,12 @@
       this.listeners.forEach(f => f(user));
     },
   };
-  Auth.ready = api('me').then(j => Auth.set(j.user)).catch(e => { Auth.state = e.status === 401 ? 'out' : 'off'; Auth.listeners.forEach(f => f(null)); });
+  /* The sign-in state is only looked up where it matters (tool, account, contact and admin pages, or when a sign-in flag exists),
+     so the home page and guides make no API request at all. */
+  let checking;
+  Auth.check = () => checking ||= api('me').then(j => Auth.set(j.user)).catch(e => { Auth.state = e.status === 401 ? 'out' : 'off'; Auth.listeners.forEach(f => f(null)); });
+  Object.defineProperty(Auth, 'ready', { get: () => Auth.check() });
+  if (loggedFlag() || document.querySelector('#app,#account,#auth-slot,#admin,#contact-form')) Auth.check();
 
   /* ---------- sign-in form (used by the account page and the download popup) ---------- */
   let gisPromise;

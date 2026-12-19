@@ -324,3 +324,7 @@ footer.bottom .logo{color:#fff}
 .chk{display:inline-flex;align-items:center;gap:8px;font-weight:600;cursor:pointer}.chk input{width:auto}
 .chip[aria-pressed=true]{background:var(--brand);color:#fff}
 input[type=color]{height:42px;padding:3px;cursor:pointer}
+
+/* hint the browser to run decorative animations on the compositor */
+.sheet,.float,.spark,.bar b,.marq div,.panel .net .cur{will-change:transform,opacity}
+.panel .net .cur{will-change:opacity}

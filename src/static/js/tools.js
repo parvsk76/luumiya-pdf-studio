@@ -324,6 +324,330 @@ async function buildDocx(pages, pageBreaks) {
   return zip.generateAsync({ type: 'blob', mimeType: DOCX_MIME, compression: 'DEFLATE' });
 }
 
+/* ---------- layout-preserving PDF to Word ---------- */
+const pct = (arr, p) => { if (!arr.length) return 0; const s = [...arr].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.max(0, Math.round(p * (s.length - 1))))]; };
+function mapFont(name, generic) {
+  const n = (name || '').replace(/^[A-Z]{6}\+/, '');
+  const F = [[/times|nimbusrom|liberationserif|tinos/i, 'Times New Roman'], [/arial|helvet|liberationsans|nimbussans|arimo/i, 'Arial'], [/courier|consol|lucidaconsole|liberationmono|cousine|monospace/i, 'Courier New'],
+    [/calibri|carlito/i, 'Calibri'], [/cambria|caladea/i, 'Cambria'], [/verdana/i, 'Verdana'], [/tahoma/i, 'Tahoma'], [/georgia/i, 'Georgia'], [/trebuchet/i, 'Trebuchet MS'], [/segoe/i, 'Segoe UI'],
+    [/garamond/i, 'Garamond'], [/palatino|bookantiqua/i, 'Palatino Linotype'], [/comic/i, 'Comic Sans MS'], [/impact/i, 'Impact'], [/mangal/i, 'Mangal'], [/kokila/i, 'Kokila'], [/nirmala/i, 'Nirmala UI']];
+  for (const [re, f] of F) if (re.test(n)) return f;
+  if (/devanagari|sanskrit|kruti|noto.*dev|hind|poppins|mukta/i.test(n) && /dev|hind|mukta/i.test(n)) return 'Mangal';
+  if (/serif/i.test(generic || '') && !/sans/i.test(generic || '')) return 'Times New Roman';
+  if (/mono/i.test(generic || '')) return 'Courier New';
+  if (/serif|roman|minion|charter|bodoni|didot|baskerville|century|book|song/i.test(n) && !/sans/i.test(n)) return 'Times New Roman';
+  return 'Arial';
+}
+/* some PDFs store the Devanagari short-i matra before its consonant (visual order); move it back so that Word shows the right word */
+const fixIndic = t => /\u093F/.test(t) ? t.replace(/(^|[^\u0915-\u0939\u093C\u0958-\u095F\u094D])\u093F((?:[\u0915-\u0939\u0958-\u095F]\u093C?\u094D)*[\u0915-\u0939\u0958-\u095F]\u093C?)/g, '$1$2\u093F') : t;
+async function pdfRuns(page, lib, vp, extractImages) {
+  const tc = await page.getTextContent(), runs = [], imgs = [];
+  let ops = null; try { ops = await page.getOperatorList(); } catch (e) { console.warn(e); }
+  const cache = {};
+  const finfo = fn => cache[fn] ||= (() => {
+    let nm = ''; try { if (page.commonObjs.has(fn)) nm = page.commonObjs.get(fn)?.name || ''; } catch { }
+    const st = tc.styles[fn] || {}, fam = nm || st.fontFamily || '';
+    return { fam: mapFont(nm, st.fontFamily), b: /bold|black|heavy|semibold|demi|extrab/i.test(fam), i: /italic|oblique|slanted/i.test(fam) };
+  })();
+  for (const it of tc.items) {
+    if (it.str === undefined || (!it.str.length)) continue;
+    const t = it.transform, fs0 = Math.hypot(t[0], t[1]) || it.height || 10, [vx, vy] = vp.convertToViewportPoint(t[4], t[5]), f = finfo(it.fontName);
+    runs.push({ s: fixIndic(it.str.replace(/[\uF000-\uF0FF]/g, '\u2022').replace(/[\u0000-\u001F]+/g, ' ')), x: vx, y: vy, w: it.width > 0 ? it.width * vp.scale : it.str.length * fs0 * vp.scale * 0.5, fs: Math.max(4, Math.round(fs0 * vp.scale * 2) / 2), fam: f.fam, b: f.b, i: f.i });
+  }
+  if (extractImages && ops) {
+    const OPS = lib.OPS; let ctm = [1, 0, 0, 1, 0, 0]; const stack = [];
+    const mul = (m, n) => [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]];
+    for (let k = 0; k < ops.fnArray.length && imgs.length < 40; k++) {
+      const fn = ops.fnArray[k], a = ops.argsArray[k];
+      if (fn === OPS.save) stack.push(ctm.slice());
+      else if (fn === OPS.restore) ctm = stack.pop() || [1, 0, 0, 1, 0, 0];
+      else if (fn === OPS.transform) ctm = mul(ctm, a);
+      else if (fn === OPS.paintFormXObjectBegin) { stack.push(ctm.slice()); if (a && a[0]) ctm = mul(ctm, a[0]); }
+      else if (fn === OPS.paintFormXObjectEnd) ctm = stack.pop() || ctm;
+      else if (fn === OPS.paintImageXObject || fn === OPS.paintInlineImageXObject) {
+        const [x0, y0] = vp.convertToViewportPoint(ctm[4], ctm[5]), [x1, y1] = vp.convertToViewportPoint(ctm[4] + ctm[0] + ctm[2], ctm[5] + ctm[1] + ctm[3]);
+        const box = { x: Math.min(x0, x1), y: Math.min(y0, y1), w: Math.abs(x1 - x0), h: Math.abs(y1 - y0) };
+        if (box.w < 14 || box.h < 14 || box.w * box.h > 0.8 * vp.width * vp.height) continue;
+        try {
+          let o = a[0]; if (fn === OPS.paintImageXObject) o = await new Promise((res, rej) => { const t = setTimeout(() => rej(new Error('image timeout')), 4000); page.objs.get(a[0], v => { clearTimeout(t); res(v); }); });
+          const png = await imageToPng(o, box.w > box.h ? 1600 : 1600); if (png) imgs.push({ ...box, png: png.buf, pw: png.w, ph: png.h });
+        } catch (e) { console.warn('image skipped', e.message); }
+      }
+    }
+  }
+  return { runs, imgs };
+}
+async function imageToPng(o, maxSide) {
+  if (!o) return null; let src, w, h2;
+  if (o.bitmap) { src = o.bitmap; w = src.width; h2 = src.height; }
+  else if (o.data && o.width) {
+    w = o.width; h2 = o.height; const c = h('canvas', { width: w, height: h2 }), x = c.getContext('2d'), im = x.createImageData(w, h2), d = o.data, px = w * h2;
+    if (d.length === px * 4) im.data.set(d);
+    else if (d.length === px * 3) for (let i = 0, j = 0; i < px; i++) { im.data[j++] = d[i * 3]; im.data[j++] = d[i * 3 + 1]; im.data[j++] = d[i * 3 + 2]; im.data[j++] = 255; }
+    else if (d.length === px) for (let i = 0; i < px; i++) { const v = d[i]; im.data[i * 4] = im.data[i * 4 + 1] = im.data[i * 4 + 2] = v; im.data[i * 4 + 3] = 255; }
+    else if (d.length >= Math.ceil(w / 8) * h2) { const rb = Math.ceil(w / 8); for (let yy = 0; yy < h2; yy++) for (let xx = 0; xx < w; xx++) { const v = (d[yy * rb + (xx >> 3)] >> (7 - (xx & 7))) & 1 ? 255 : 0, q = (yy * w + xx) * 4; im.data[q] = im.data[q + 1] = im.data[q + 2] = v; im.data[q + 3] = 255; } }
+    else return null;
+    x.putImageData(im, 0, 0); src = c;
+  } else return null;
+  const sc = Math.min(1, maxSide / Math.max(w, h2)), c2 = h('canvas', { width: Math.max(1, Math.round(w * sc)), height: Math.max(1, Math.round(h2 * sc)) });
+  c2.getContext('2d').drawImage(src, 0, 0, c2.width, c2.height);
+  const blob = await new Promise(r => c2.toBlob(r, 'image/png')); if (!blob) return null;
+  return { buf: await blob.arrayBuffer(), w: c2.width, h: c2.height };
+}
+
+/* runs -> lines of segments */
+const INDIC = /[\u0900-\u097F]/;
+function clusterRows(runs) {
+  runs = runs.filter(r => r.s.trim().length).sort((a, b) => a.y - b.y || a.x - b.x);
+  const rows = [];
+  for (const r of runs) {
+    const row = rows.find(q => Math.abs(q.y - r.y) <= 0.42 * Math.min(q.fs, r.fs) + 0.3);
+    if (row) { row.r.push(r); row.fs = Math.max(row.fs, r.fs); } else rows.push({ y: r.y, fs: r.fs, r: [r] });
+  }
+  return rows;
+}
+function rowToLine(row) {
+  row.r.sort((a, b) => a.x - b.x);
+  const segs = []; let seg = null, end = -1e9, lastFs = row.fs;
+  for (const r of row.r) {
+    const gap = r.x - end, big = gap > Math.max(2.3 * lastFs, 14);
+    if (!seg || big) { seg = { x0: r.x, x1: r.x + r.w, runs: [] }; segs.push(seg); }
+    else if (gap > (INDIC.test(r.s) || INDIC.test(seg.runs.at(-1).s) ? 0.3 : 0.1) * Math.min(lastFs, r.fs) && !/\s$/.test(seg.runs.at(-1).s) && !/^\s/.test(r.s)) seg.runs.push({ s: ' ', fs: r.fs, fam: r.fam, b: seg.runs.at(-1).b, i: seg.runs.at(-1).i });
+    const last = seg.runs.at(-1);
+    if (last && last.fs === r.fs && last.fam === r.fam && last.b === r.b && last.i === r.i) last.s += r.s; else seg.runs.push({ s: r.s, fs: r.fs, fam: r.fam, b: r.b, i: r.i });
+    seg.x1 = Math.max(seg.x1, r.x + r.w); end = r.x + r.w; lastFs = r.fs;
+  }
+  for (const s of segs) { if (s.runs.length) { s.runs.at(-1).s = s.runs.at(-1).s.replace(/\s+$/, ''); s.runs[0].s = s.runs[0].s.replace(/^\s+/, ''); } s.text = s.runs.map(q => q.s).join(''); }
+  const good = segs.filter(s => s.text.trim()); if (!good.length) return null;
+  const chars = good.reduce((n, s) => n + s.text.length, 0), bold = good.reduce((n, s) => n + s.runs.filter(q => q.b).reduce((m, q) => m + q.s.length, 0), 0);
+  return { y: row.y, fs: row.fs, segs: good, x0: good[0].x0, x1: good.at(-1).x1, chars, bold: bold > chars * 0.6 };
+}
+const buildLines = runs => clusterRows(runs).map(rowToLine).filter(Boolean).sort((a, b) => a.y - b.y);
+
+function findGutter(rows, L, R) {
+  if (rows.length < 10) return null;
+  const W = R - L, bins = new Array(Math.ceil(W) + 2).fill(0);
+  for (const l of rows) for (const s of l.r) for (let x = Math.max(0, Math.floor(s.x - L)); x <= Math.min(bins.length - 1, Math.ceil(s.x + s.w - L)); x++) bins[x]++;
+  let best = null, st = -1; const hi = Math.ceil(W * 0.7);
+  for (let x = Math.floor(W * 0.3); x <= hi + 1; x++) {
+    const empty = x <= hi && bins[x] <= rows.length * 0.1;
+    if (empty && st < 0) st = x; if (!empty && st >= 0) { if (x - st >= 10 && (!best || x - st > best[1] - best[0])) best = [st, x]; st = -1; }
+  }
+  if (!best) return null;
+  const gx = L + (best[0] + best[1]) / 2; let both = 0, full = 0;
+  for (const l of rows) {
+    const a = l.r.filter(s => s.x + s.w / 2 < gx), b = l.r.filter(s => s.x + s.w / 2 >= gx);
+    if (a.length && b.length) { both++; const aw = Math.max(...a.map(s => s.x + s.w)) - Math.min(...a.map(s => s.x)), bw = Math.max(...b.map(s => s.x + s.w)) - Math.min(...b.map(s => s.x)); if (aw >= 0.55 * (gx - L) && bw >= 0.55 * (R - gx)) full++; }
+  }
+  return both >= 5 && full >= 0.5 * both ? gx : null;
+}
+
+function layoutPage(runs, imgs, W, H) {
+  const rows = clusterRows(runs), lines = rows.map(rowToLine).filter(Boolean), body = lines.filter(l => l.chars > 0);
+  const out = { blocks: [], W, H };
+  if (!body.length && !imgs.length) return Object.assign(out, { L: 36, R: W - 36, top: 36 });
+  const L = body.length ? pct(body.map(l => l.x0), 0.03) : 36, R = body.length ? pct(body.map(l => l.x1), 0.97) : W - 36, fsBody = pct(body.filter(l => l.chars > 20).map(l => l.fs), 0.5) || pct(body.map(l => l.fs), 0.5) || 11;
+  const gx = findGutter(rows, L, R), items = [];
+  const regions = [];
+  if (gx) {
+    let band = [];
+    const flush = () => { if (!band.length) return; const left = [], right = []; for (const row of band) { const a = row.r.filter(s => s.x + s.w / 2 < gx), b = row.r.filter(s => s.x + s.w / 2 >= gx); if (a.length) { const l = rowToLine({ ...row, r: a }); if (l) left.push(l); } if (b.length) { const l = rowToLine({ ...row, r: b }); if (l) right.push(l); } } if (left.length && right.length) regions.push({ pair: true, gx, a: { L, R: gx - 6, lines: left.sort((p, q) => p.y - q.y) }, b: { L: gx + 6, R, lines: right.sort((p, q) => p.y - q.y) } }); else if (left.length) regions.push({ L, R: gx - 6, lines: left.sort((p, q) => p.y - q.y) }); else if (right.length) regions.push({ L: gx + 6, R, lines: right.sort((p, q) => p.y - q.y) }); band = []; };
+    for (const row of rows.slice().sort((p, q) => p.y - q.y)) { const span = row.r.some(s => s.x < gx - 4 && s.x + s.w > gx + 4) || row.fs >= 1.3 * fsBody; if (span) { flush(); const l = rowToLine(row); if (l) regions.push({ L, R, lines: [l] }); } else band.push(row); }
+    flush();
+  } else regions.push({ L, R, lines: body.sort((a, b) => a.y - b.y) });
+  const prep = rg => { const longRight = pct(rg.lines.filter(l => l.segs.length === 1 && l.chars >= 30).map(l => l.x1), 0.92) || rg.R; rg.Reff = Math.min(rg.R, Math.max(longRight, rg.L + 40)); rg.fs = fsBody; return rg; };
+  for (const rg of regions) {
+    if (rg.pair) {
+      const A = prep(rg.a), B = prep(rg.b), ba = regionBlocks(A), bb = regionBlocks(B), all = [...ba, ...bb];
+      items.push({ t: 'cols', top: Math.min(...all.map(x => x.top)), bottom: Math.max(...all.map(x => x.bottom)), cols: [{ x0: A.L, x1: B.L, blocks: ba, pad: B.L - A.R }, { x0: B.L, x1: B.R, blocks: bb, pad: 0 }] });
+    } else for (const b of regionBlocks(prep(rg))) items.push(b);
+  }
+  for (const im of imgs) items.push({ t: 'img', top: im.y, bottom: im.y + im.h, x: im.x, w: im.w, h: im.h, png: im.png, pw: im.pw, ph: im.ph });
+  /* keep column order for regions of the same band: sort only images into the flow by top */
+  const flow = []; const imgsSorted = items.filter(b => b.t === 'img').sort((a, b) => a.top - b.top), rest = items.filter(b => b.t !== 'img');
+  for (const b of rest) { while (imgsSorted.length && imgsSorted[0].top <= b.top - 1) flow.push(imgsSorted.shift()); flow.push(b); }
+  flow.push(...imgsSorted);
+  out.blocks = flow; out.L = L; out.R = R; out.fsBody = fsBody; out.top = Math.min(...flow.map(b => b.top).concat([H]));
+  return out;
+}
+
+const BULLET = /^(?:[\u2022\u25AA\u25E6\u25CF\u25CB\u25A0\u2023\u2043\u2219\u00B7\-\u2013\u2014\*]|\(?\d{1,3}[.)]|\(?[a-zA-Z][.)]|\(?[ivxIVX]{1,4}[.)])\s+/;
+function regionBlocks(rg) {
+  const lines = rg.lines, blocks = []; let i = 0;
+  const multi = l => l.segs.length >= 2;
+  while (i < lines.length) {
+    /* table: consecutive lines with several aligned segments */
+    if (multi(lines[i]) && i + 1 < lines.length && (multi(lines[i + 1]) || (lines[i + 1].segs.length === 1 && i + 2 < lines.length && multi(lines[i + 2])))) {
+      let j = i; const rows = [];
+      while (j < lines.length) {
+        const l = lines[j], pitch = j > i ? l.y - lines[j - 1].y : 0, fsr = l.fs;
+        if (j > i && pitch > 3.4 * fsr) break;
+        if (multi(l)) rows.push(l); else if (j + 1 < lines.length && multi(lines[j + 1]) && pitch < 1.9 * fsr) rows.push(l); else break;
+        j++;
+      }
+      if (rows.filter(multi).length >= 2) { const t = makeTable(rows, rg); if (t) { blocks.push(t); i = j; continue; } }
+    }
+    /* paragraph */
+    const first = lines[i];
+    if (multi(first)) { blocks.push(paraFrom([first], rg, true)); i++; continue; }
+    const grp = [first]; let k = i + 1;
+    while (k < lines.length) {
+      const prev = grp.at(-1), nx = lines[k];
+      if (multi(nx)) break;
+      const pitch = nx.y - prev.y, tight = grp.length > 1 ? Math.max(1.3 * (grp.at(-1).y - grp.at(-2).y), 1.45 * prev.fs) : 1.65 * Math.max(prev.fs, nx.fs);
+      const bulletNext = BULLET.test(nx.segs[0].text) && !(prev.segs[0].text && /^[a-z]/.test(nx.segs[0].text.replace(BULLET, '')) && false);
+      const sizeChg = Math.abs(nx.fs - prev.fs) > 0.12 * prev.fs, styleChg = nx.bold !== prev.bold;
+      const indentNew = nx.x0 > grp[0].x0 + 1.2 * prev.fs && nx.x0 > prev.x0 + 1.2 * prev.fs && grp.length > 0 && !(grp.length > 1 && nx.x0 > grp[1].x0 - 1);
+      const words = nx.segs[0].text.split(/\s+/)[0] || '', avg = (prev.x1 - prev.x0) / Math.max(1, prev.chars), fits = prev.x1 + avg * (words.length + 1) <= rg.Reff + 0.4 * avg;
+      const ctr = l => Math.abs((l.x0 + l.x1) / 2 - (rg.L + rg.R) / 2) < 0.02 * (rg.R - rg.L) && l.x0 > rg.L + 0.06 * (rg.R - rg.L);
+      const alignChg = ctr(prev) !== ctr(nx);
+      if (pitch > tight || bulletNext || sizeChg || styleChg || indentNew || fits || alignChg || pitch < 0.4 * prev.fs) break;
+      grp.push(nx); k++;
+    }
+    blocks.push(paraFrom(grp, rg, false)); i = k;
+  }
+  return blocks;
+}
+function paraFrom(grp, rg, tabbed) {
+  const first = grp[0], last = grp.at(-1), width = rg.R - rg.L, ctr = l => Math.abs((l.x0 + l.x1) / 2 - (rg.L + rg.R) / 2) < 0.02 * width && l.x0 > rg.L + 0.06 * width;
+  let align = 'left';
+  if (!tabbed) {
+    if (grp.every(ctr)) align = 'center';
+    else if (grp.every(l => Math.abs(l.x1 - rg.R) < 0.015 * width && l.x0 > rg.L + 0.2 * width)) align = 'right';
+    else if (grp.length >= 3 && grp.slice(0, -1).every(l => Math.abs(l.x1 - rg.Reff) < 0.012 * width)) align = 'both';
+  }
+  const bodyX = grp.length > 1 ? Math.min(...grp.slice(1).map(l => l.x0)) : first.x0, hang = first.x0 - bodyX;
+  const left = align === 'left' || align === 'both' ? Math.max(0, bodyX - rg.L) : 0;
+  const lineRuns = [];
+  grp.forEach((l, gi) => {
+    if (gi) { const prevText = lineRuns.length ? lineRuns.at(-1).s : ''; if (align !== 'left' && align !== 'both') lineRuns.push({ br: true }); else if (/[A-Za-z\u0900-\u097F]-$/.test(prevText) && /^[a-z]/.test(l.segs[0].text)) lineRuns.at(-1).s = prevText.slice(0, -1); else if (prevText && !/\s$/.test(prevText)) lineRuns.push({ ...l.segs[0].runs[0], s: ' ' }); }
+    l.segs.forEach((s, si) => { if (si) lineRuns.push({ tab: true, at: s.x0 }); s.runs.forEach(r => lineRuns.push({ ...r })); });
+  });
+  const pitch = grp.length > 1 ? (last.y - first.y) / (grp.length - 1) : 0;
+  const tabs = tabbed ? first.segs.slice(1).map(s => ({ at: s.x0, right: s.x1 > rg.R - 4 && s.x0 > rg.L + 0.5 * width })) : [];
+  return { t: 'p', top: first.y - 0.8 * first.fs, bottom: last.y + 0.25 * last.fs, y0: first.y, y1: last.y, fs: first.fs, pitch, align, left: tabbed ? Math.max(0, first.x0 - rg.L) : left, first: tabbed ? 0 : (hang > 0.5 ? hang : (hang < -0.5 ? hang : 0)), runs: lineRuns, tabs, L: rg.L, bold: first.bold, big: false };
+}
+function makeTable(rows, rg) {
+  const xs = []; rows.forEach(r => r.segs.forEach(s => xs.push(s.x0))); xs.sort((a, b) => a - b);
+  const anchors = []; for (const x of xs) { const a = anchors.at(-1); if (a && x - a.x < 7) { a.n++; a.x = (a.x * (a.n - 1) + x) / a.n; } else anchors.push({ x, n: 1 }); }
+  const need = Math.max(2, Math.round(rows.length * 0.3)), cols = anchors.filter(a => a.n >= need).map(a => a.x);
+  if (cols.length < 2) return null;
+  const colOf = x => { let c = 0; for (let k = 0; k < cols.length; k++) if (x >= cols[k] - 7) c = k; return c; };
+  const rowOut = [];
+  for (const r of rows) {
+    const cells = new Array(cols.length).fill(null);
+    for (const s of r.segs) { const c = colOf(s.x0); let span = 1; while (c + span < cols.length && cols[c + span] < s.x1 - 7) span++; if (!cells[c]) cells[c] = { s, span }; else { cells[c].s = { ...cells[c].s, runs: [...cells[c].s.runs, { s: ' ', fs: s.runs[0].fs, fam: s.runs[0].fam }, ...s.runs] }; } }
+    rowOut.push({ cells, fs: r.fs, y: r.y });
+  }
+  const right = Math.max(...rows.map(r => r.x1)), widths = cols.map((x, k) => (k + 1 < cols.length ? cols[k + 1] : Math.min(rg.R, right + 8)) - x);
+  const last = rows.at(-1), first = rows[0];
+  return { t: 'tbl', top: first.y - 0.8 * first.fs, bottom: last.y + 0.3 * last.fs, y0: first.y, left: cols[0] - rg.L, widths, rows: rowOut, L: rg.L };
+}
+
+/* ---- blocks -> WordprocessingML ---- */
+const tw = pt => Math.round(pt * 20);
+function runXml(r) {
+  if (r.br) return '<w:r><w:br/></w:r>'; if (r.tab) return '<w:r><w:tab/></w:r>';
+  const sz = Math.max(2, Math.round(r.fs * 2)), f = r.fam || 'Arial';
+  return `<w:r><w:rPr><w:rFonts w:ascii="${f}" w:hAnsi="${f}" w:eastAsia="${f}" w:cs="Mangal"/>${r.b ? '<w:b/><w:bCs/>' : ''}${r.i ? '<w:i/><w:iCs/>' : ''}<w:sz w:val="${sz}"/><w:szCs w:val="${sz}"/></w:rPr><w:t xml:space="preserve">${xmlEsc(r.s)}</w:t></w:r>`;
+}
+const spXml = (before, line) => `<w:spacing w:before="${tw(Math.max(0, before))}" w:after="0"${line ? ` w:line="${tw(line)}" w:lineRule="atLeast"` : ' w:line="240" w:lineRule="auto"'}/>`;
+const capGap = v => Math.min(v, 700);
+const spacerP = gap => gap > 4 ? `<w:p><w:pPr>${spXml(gap - 1, 1)}</w:pPr><w:r><w:rPr><w:sz w:val="2"/></w:rPr></w:r></w:p>` : '';
+const imgXml = (b, L, R, ctx, cursor) => {
+  const id = ++ctx.img, rid = 'rIdImg' + id, wmax = R - L, sc = Math.min(1, wmax / b.w), w = b.w * sc, hh = b.h * sc; ctx.media.push({ rid, name: `image${id}.png`, buf: b.png });
+  const before = capGap(b.top - cursor), cx = Math.round(w * 12700), cy = Math.round(hh * 12700), centered = Math.abs(b.x + b.w / 2 - (L + R) / 2) < 0.03 * (R - L) && b.x > L + 0.05 * (R - L);
+  return `<w:p><w:pPr>${spXml(before, 0)}<w:ind w:left="${centered ? 0 : tw(Math.max(0, Math.min(b.x - L, wmax - w)))}"/>${centered ? '<w:jc w:val="center"/>' : ''}</w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${id}" name="Picture ${id}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="${id}" name="image${id}.png"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${rid}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`;
+};
+const NOBORDER = ['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map(s => `<w:${s} w:val="nil"/>`).join('');
+function renderBlocks(blocks, cursor, L, R, ctx) {
+  let xml = '';
+  for (const b of blocks) {
+    if (b.t === 'p') {
+      const lh = Math.max(b.pitch || 0, 1.17 * b.fs), before = capGap(b.top + 0.8 * b.fs - 0.8 * lh - cursor);
+      const ind = b.first < 0 ? `<w:ind w:left="${tw(b.left)}" w:hanging="${tw(-b.first)}"/>` : `<w:ind w:left="${tw(b.left)}"${b.first > 0 ? ` w:firstLine="${tw(b.first)}"` : ''}/>`;
+      const tabs = b.tabs.length ? `<w:tabs>${b.tabs.map(t => `<w:tab w:val="${t.right ? 'right' : 'left'}" w:pos="${tw(t.at - L)}"/>`).join('')}</w:tabs>` : '';
+      const jc = b.align === 'left' ? '' : `<w:jc w:val="${b.align}"/>`;
+      xml += `<w:p><w:pPr>${tabs}${spXml(before, b.pitch > 0 ? b.pitch : 0)}${ind}${jc}</w:pPr>${b.runs.map(runXml).join('')}</w:p>`;
+    } else if (b.t === 'tbl') {
+      xml += spacerP(capGap(b.top - cursor));
+      const tot = b.widths.reduce((a, c) => a + c, 0), bd = ['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map(s => `<w:${s} w:val="single" w:sz="4" w:space="0" w:color="BFBFBF"/>`).join('');
+      xml += `<w:tbl><w:tblPr><w:tblW w:w="${tw(tot)}" w:type="dxa"/><w:tblInd w:w="${tw(b.left)}" w:type="dxa"/><w:tblBorders>${bd}</w:tblBorders><w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="70" w:type="dxa"/><w:right w:w="70" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>${b.widths.map(w => `<w:gridCol w:w="${tw(w)}"/>`).join('')}</w:tblGrid>`;
+      for (const r of b.rows) {
+        xml += '<w:tr>'; let c = 0;
+        while (c < r.cells.length) {
+          const cell = r.cells[c];
+          if (!cell) { let e = c; while (e < r.cells.length && !r.cells[e]) e++; const w = b.widths.slice(c, e).reduce((a, x) => a + x, 0); xml += `<w:tc><w:tcPr><w:tcW w:w="${tw(w)}" w:type="dxa"/>${e - c > 1 ? `<w:gridSpan w:val="${e - c}"/>` : ''}</w:tcPr><w:p><w:pPr>${spXml(0, 0)}</w:pPr></w:p></w:tc>`; c = e; continue; }
+          const w = b.widths.slice(c, c + cell.span).reduce((a, x) => a + x, 0);
+          xml += `<w:tc><w:tcPr><w:tcW w:w="${tw(w)}" w:type="dxa"/>${cell.span > 1 ? `<w:gridSpan w:val="${cell.span}"/>` : ''}</w:tcPr><w:p><w:pPr>${spXml(1, 0)}</w:pPr>${cell.s.runs.map(runXml).join('')}</w:p></w:tc>`; c += cell.span;
+        }
+        xml += '</w:tr>';
+      }
+      xml += '</w:tbl>';
+    } else if (b.t === 'cols') {
+      xml += spacerP(capGap(b.top - cursor));
+      const tot = b.cols.reduce((a, c) => a + (c.x1 - c.x0), 0);
+      xml += `<w:tbl><w:tblPr><w:tblW w:w="${tw(tot)}" w:type="dxa"/><w:tblInd w:w="${tw(b.cols[0].x0 - L)}" w:type="dxa"/><w:tblBorders>${NOBORDER}</w:tblBorders><w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>${b.cols.map(c => `<w:gridCol w:w="${tw(c.x1 - c.x0)}"/>`).join('')}</w:tblGrid><w:tr>`;
+      for (const c of b.cols) { const inner = renderBlocks(c.blocks, c.blocks.length ? c.blocks[0].top : 0, c.x0, c.x1, ctx); xml += `<w:tc><w:tcPr><w:tcW w:w="${tw(c.x1 - c.x0)}" w:type="dxa"/>${c.pad ? `<w:tcMar><w:right w:w="${tw(c.pad)}" w:type="dxa"/></w:tcMar>` : ''}</w:tcPr>${inner || `<w:p><w:pPr>${spXml(0, 0)}</w:pPr></w:p>`}</w:tc>`; }
+      xml += '</w:tr></w:tbl>';
+    } else xml += imgXml(b, L, R, ctx, cursor);
+    cursor = b.bottom;
+  }
+  if (/<\/w:tbl>$/.test(xml)) xml += `<w:p><w:pPr>${spXml(0, 1)}</w:pPr><w:r><w:rPr><w:sz w:val="2"/></w:rPr></w:r></w:p>`;
+  return xml;
+}
+function docxPage(pg, ctx) {
+  const c0 = ctx.cont && ctx.n ? (pg.blocks[0] ? pg.blocks[0].top - 10 : 0) : pg.topM; ctx.n = (ctx.n || 0) + 1;
+  return renderBlocks(pg.blocks, c0, pg.L, pg.R, ctx);
+}
+const sect = pg => `<w:sectPr><w:pgSz w:w="${tw(pg.W)}" w:h="${tw(pg.H)}"${pg.W > pg.H ? ' w:orient="landscape"' : ''}/><w:pgMar w:top="${tw(pg.topM)}" w:right="${tw(Math.max(8, pg.W - pg.R))}" w:bottom="${tw(14)}" w:left="${tw(pg.L)}" w:header="0" w:footer="0" w:gutter="0"/></w:sectPr>`;
+async function buildLayoutDocx(pages, sections) {
+  const ctx = { img: 0, media: [], cont: !sections }; let body = '';
+  const NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"';
+  pages.forEach((pg, pi) => {
+    pg.L = Math.max(10, Math.min(pg.L, pg.W * 0.45)); pg.R = Math.min(pg.W - 8, Math.max(pg.R, pg.W * 0.55)); pg.topM = Math.max(10, Math.min((pg.top || 36) - 1, pg.H * 0.4));
+    const first = pages[0]; if (!sections && pi) { pg.L = first.L; pg.R = first.R; pg.topM = first.topM; pg.W = first.W; pg.H = first.H; }
+    let x = docxPage(pg, ctx);
+    if (!x) x = '<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/></w:pPr></w:p>';
+    if (sections) {
+      if (/<\/w:tbl>$/.test(x) || /<\/w:drawing><\/w:r><\/w:p>$/.test(x) && false) x += '<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/></w:pPr></w:p>';
+      if (pi < pages.length - 1) x = x.replace(/<\/w:pPr>(?!.*<\/w:pPr>)/s, m => sect(pg) + m);
+    }
+    body += x;
+  });
+  const lastPg = pages.at(-1), zip = new JSZip();
+  zip.file('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>');
+  zip.file('_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>');
+  zip.file('word/_rels/document.xml.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' + ctx.media.map(m => `<Relationship Id="${m.rid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/${m.name}"/>`).join('') + '</Relationships>');
+  ctx.media.forEach(m => zip.file('word/media/' + m.name, m.buf));
+  zip.file('word/styles.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:eastAsia="Arial" w:cs="Mangal"/><w:sz w:val="22"/><w:szCs w:val="22"/><w:lang w:val="en-IN" w:bidi="hi-IN"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style></w:styles>`);
+  zip.file('word/document.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ${NS}><w:body>${body}${sect(lastPg)}</w:body></w:document>`);
+  return zip.generateAsync({ type: 'blob', mimeType: DOCX_MIME, compression: 'DEFLATE' });
+}
+
+/* OCR words -> same runs as a text PDF */
+async function ocrRuns(canvas, scale, lang, label) {
+  const w = await ocrEngine(lang); ocrTick = p => say(`${label}: reading text… ${Math.round(p * 100)}%`);
+  let data; try { ({ data } = await w.recognize(canvas, {}, { text: true, blocks: true })); } finally { ocrTick = null; }
+  const lines = []; for (const b of data.blocks || []) for (const p of b.paragraphs || []) for (const l of p.lines || []) if ((l.words || []).length) lines.push(l);
+  const med = pct(lines.map(l => l.bbox.y1 - l.bbox.y0), 0.5) || 20, runs = [];
+  for (const l of lines) {
+    const lh = l.bbox.y1 - l.bbox.y0, ratio = lh / med, fs = Math.max(5, Math.round((ratio > 0.8 && ratio < 1.3 ? 1 : ratio) * med * 1.0 / scale * 2) / 2);
+    for (const wd of l.words) { if (!wd.text.trim()) continue; const slope = l.baseline && l.baseline.has_baseline !== false ? (l.baseline.y1 - l.baseline.y0) / Math.max(1, l.baseline.x1 - l.baseline.x0) : 0, base = l.baseline && l.baseline.has_baseline !== false ? l.baseline.y0 + (wd.bbox.x0 - l.baseline.x0) * slope : l.bbox.y1 - 0.2 * lh; runs.push({ s: wd.text, x: wd.bbox.x0 / scale, y: base / scale, w: (wd.bbox.x1 - wd.bbox.x0) / scale, fs, fam: 'Arial', b: ratio > 1.25 && l.words.length < 14, i: false }); }
+  }
+  return { runs, conf: data.confidence };
+}
+async function layoutForPage(doc, n, mode, lang, label, lib) {
+  const page = await doc.getPage(n), vp = page.getViewport({ scale: 1 });
+  if (mode !== 'ocr') {
+    const { runs, imgs } = await pdfRuns(page, lib, vp, true);
+    const chars = runs.reduce((s, r) => s + r.s.trim().length, 0), dev = runs.filter(r => INDIC.test(r.s)), broken = dev.length > 8 && dev.filter(r => /[\uFFFD]/.test(r.s)).length > dev.length * 0.15;
+    if (mode === 'text' || (chars >= 25 && !(mode === 'auto' && broken))) return { pg: layoutPage(runs, imgs, vp.width, vp.height), ocr: false };
+  }
+  const sc = Math.min(4, 2400 / Math.max(vp.width, vp.height)), r = await render(doc, n, sc), o = await ocrRuns(r.canvas, sc, lang, label); r.canvas.width = 0;
+  return { pg: layoutPage(o.runs, [], vp.width, vp.height), ocr: true, conf: o.conf };
+}
+
 const LANGS = [['eng', 'English'], ['hin+eng', 'Hindi + English'], ['hin', 'Hindi only']];
 const stopBtn = () => h('button', { type: 'button', className: 'mini', hidden: true, onclick: () => { stopFlag = true; say('Stopping after this page…'); } }, 'Stop');
 
@@ -333,22 +657,22 @@ const ocrTools = {
     return [dropzone({ accept: 'application/pdf,.pdf', label: 'Choose a PDF (text or scanned)', onFiles: async ([f]) => { src = await openPdf(f); info.textContent = `${f.name}: ${src.doc.numPages} pages, ${size(f.size)}`; } }), info,
       h('div', { className: 'row' }, field('Language of the document', select('lang', LANGS)),
         field('How to read pages', select('mode', [['auto', 'Automatic: text pages directly, scanned pages with OCR'], ['ocr', 'Use OCR on every page'], ['text', 'Text only, skip OCR']])),
-        field('Pages (blank = all)', input('ranges', 'text')), field('Page breaks', select('pb', [['yes', 'Keep a break between PDF pages'], ['no', 'Continuous text']]))),
+        field('Pages (blank = all)', input('ranges', 'text')), field('Layout', select('pb', [['yes', 'Same page size and layout as the PDF'], ['no', 'Continuous text, easier to edit']]))),
       action('Convert to Word', async () => {
         if (!src) fail('Choose a PDF first.');
         const n = src.doc.numPages, idx = val('ranges').trim() ? parseRanges(val('ranges'), n).flat() : Array.from({ length: n }, (_, i) => i);
         if (idx.length > 300) fail('Please convert at most 300 pages at a time.');
-        const pages = [], confs = []; let ocrCount = 0; stop.hidden = false;
+        const pages = [], confs = []; let ocrCount = 0; stop.hidden = false; const lib = await pdfjs();
         try {
           for (const [k, i] of idx.entries()) {
             stopped(); const label = `Page ${k + 1} of ${idx.length}`; say(label + '…');
-            const r = await pageParas(src.doc, i + 1, val('mode'), val('lang'), label);
+            const r = await layoutForPage(src.doc, i + 1, val('mode'), val('lang'), label, lib);
             if (r.ocr) { ocrCount++; if (ocrCount > 40) fail('OCR is limited to 40 pages at a time in the browser. Choose a range such as 1-40.'); if (r.conf != null) confs.push(r.conf); }
-            pages.push(r);
+            pages.push(r.pg);
           }
         } finally { stop.hidden = true; stopFlag = false; }
-        if (!pages.some(p => p.paras.length)) fail('No text was found. If the pages are scans, set "How to read pages" to OCR.');
-        offer(await buildDocx(pages, val('pb') === 'yes'), stem(src.file) + '.docx', DOCX_MIME);
+        if (!pages.some(p => p.blocks.length)) fail('No text was found. If the pages are scans, set "How to read pages" to OCR.');
+        offer(await buildLayoutDocx(pages, val('pb') === 'yes'), stem(src.file) + '.docx', DOCX_MIME);
         const avg = confs.length ? ` OCR confidence averaged ${Math.round(confs.reduce((a, b) => a + b, 0) / confs.length)}%.` : '';
         say(`Done. ${pages.length - ocrCount} page(s) read as text and ${ocrCount} with OCR.${avg} Open the file in Word and proofread it.`);
       }), stop];

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Static site build: python3 build.py  ->  dist/"""
-import html, json, re, shutil, sys
+import html, json, os, re, shutil, sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -9,7 +9,7 @@ sys.path.insert(0, str(SRC / "content"))
 from tools import TOOLS, WHY, TIPS  # noqa: E402
 from icons import svg as icon, HUES, net_svg  # noqa: E402
 
-CFG = json.loads((ROOT / "site.json").read_text(encoding="utf-8"))
+CFG = json.loads((Path(os.environ["LUUMIYA_SITE"]) if os.environ.get("LUUMIYA_SITE") else ROOT / "site.json").read_text(encoding="utf-8"))
 BASE = CFG["url"].rstrip("/")
 ADS = bool(CFG["adsense_client"])
 esc = lambda s: html.escape(str(s), quote=True)
@@ -337,6 +337,8 @@ def build():
 
     headers = ["/*", "  X-Content-Type-Options: nosniff", "  Referrer-Policy: strict-origin-when-cross-origin", "  X-Frame-Options: DENY",
                "  Permissions-Policy: camera=(), microphone=(), geolocation=()",
+               "  Cross-Origin-Opener-Policy: same-origin-allow-popups",
+               "  Strict-Transport-Security: max-age=31536000; includeSubDomains",
                "/fonts/*", "  Cache-Control: public, max-age=31536000, immutable", "/vendor/*", "  Cache-Control: public, max-age=2592000"]
     gc, gs, gi = ("https://accounts.google.com/gsi/client", "https://accounts.google.com/gsi/style", "https://*.googleusercontent.com") if CFG.get("google_client_id") else ("", "", "")
     g = "https://accounts.google.com/gsi/" if CFG.get("google_client_id") else ""
