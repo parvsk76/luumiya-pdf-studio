@@ -129,7 +129,7 @@ def page(path, title, desc, body, *, scripts=(), schema=(), index=True, ads=Fals
             '<meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">',
             '<meta name="twitter:card" content="summary_large_image">', f'<meta name="twitter:image" content="{BASE}/og.png">',
             '<meta name="theme-color" content="#5b3df5">', '<link rel="manifest" href="/manifest.webmanifest">',
-            '<link rel="apple-touch-icon" href="/apple-touch-icon.png">']
+            '<link rel="apple-touch-icon" href="/apple-touch-icon.png?v=3">']
     head.append('<meta name="robots" content="noindex,nofollow">' if not index else '<meta name="robots" content="index,follow,max-image-preview:large">')
     if CFG["google_site_verification"]:
         head.append(f'<meta name="google-site-verification" content="{esc(CFG["google_site_verification"])}">')
@@ -147,7 +147,10 @@ def page(path, title, desc, body, *, scripts=(), schema=(), index=True, ads=Fals
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 {chr(10).join(head)}
-<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.ico?v=3" sizes="48x48">
+<link rel="icon" href="/favicon.svg?v=3" type="image/svg+xml" sizes="any">
+<link rel="icon" href="/icon-96.png?v=3" type="image/png" sizes="96x96">
+<link rel="icon" href="/icon-192.png?v=3" type="image/png" sizes="192x192">
 <link rel="preload" href="/fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/css/style.css">
 <script src="/js/theme.js"></script>
@@ -344,13 +347,14 @@ def build():
     home_file.write_text(h, encoding="utf-8")
     (DIST / "favicon.svg").write_text(logo_svg("lgf").replace("<svg ", '<svg xmlns="http://www.w3.org/2000/svg" ', 1))
     (DIST / "manifest.webmanifest").write_text(json.dumps({"name": "Luumiya PDF Tools", "short_name": "Luumiya", "start_url": "/", "display": "standalone", "background_color": "#f6f3ff", "theme_color": "#5b3df5",
-        "icons": [{"src": "/icon-192.png", "sizes": "192x192", "type": "image/png"}, {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png"}]}))
+        "icons": [{"src": "/icon-192.png?v=3", "sizes": "192x192", "type": "image/png", "purpose": "any"}, {"src": "/icon-512.png?v=3", "sizes": "512x512", "type": "image/png", "purpose": "any"}]}))
 
     headers = ["/*", "  X-Content-Type-Options: nosniff", "  Referrer-Policy: strict-origin-when-cross-origin", "  X-Frame-Options: DENY",
                "  Permissions-Policy: camera=(), microphone=(), geolocation=()",
                "  Cross-Origin-Opener-Policy: same-origin-allow-popups",
                "  Strict-Transport-Security: max-age=31536000; includeSubDomains",
-               "/fonts/*", "  Cache-Control: public, max-age=31536000, immutable", "/vendor/*", "  Cache-Control: public, max-age=2592000"]
+               "/fonts/*", "  Cache-Control: public, max-age=31536000, immutable",
+               "/favicon.ico", "  Cache-Control: public, max-age=86400", "/favicon.svg", "  Cache-Control: public, max-age=86400", "/icon-*.png", "  Cache-Control: public, max-age=86400", "/apple-touch-icon.png", "  Cache-Control: public, max-age=86400", "/vendor/*", "  Cache-Control: public, max-age=2592000"]
     gc, gs, gi = ("https://accounts.google.com/gsi/client", "https://accounts.google.com/gsi/style", "https://*.googleusercontent.com") if CFG.get("google_client_id") else ("", "", "")
     g = "https://accounts.google.com/gsi/" if CFG.get("google_client_id") else ""
     if not ADS:  # AdSense loads from many domains, so the strict policy applies only while ads are off
