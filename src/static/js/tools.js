@@ -340,8 +340,58 @@ function mapFont(name, generic) {
 }
 /* some PDFs store the Devanagari short-i matra before its consonant (visual order); move it back so that Word shows the right word */
 const fixIndic = t => /\u093F/.test(t) ? t.replace(/(^|[^\u0915-\u0939\u093C\u0958-\u095F\u094D])\u093F((?:[\u0915-\u0939\u0958-\u095F]\u093C?\u094D)*[\u0915-\u0939\u0958-\u095F]\u093C?)/g, '$1$2\u093F') : t;
-async function pdfRuns(page, lib, vp, extractImages) {
-  const tc = await page.getTextContent(), runs = [], imgs = [];
+
+/* Some producers (Chrome, Skia) keep the real text of shaped clusters only in /ActualText; pdf.js drops it, so read it from the page content ourselves */
+const ACTUAL_CACHE = new WeakMap();
+function pdfString(t) {
+  t = t.trim(); let b = [];
+  if (t[0] === '<') { const hx = t.slice(1, t.indexOf('>') < 0 ? undefined : t.indexOf('>')).replace(/\s+/g, ''); for (let i = 0; i + 1 < hx.length + 1; i += 2) b.push(parseInt(hx.substr(i, 2).padEnd(2, '0'), 16)); }
+  else { const body = t.slice(1, t.lastIndexOf(')')); for (let i = 0; i < body.length; i++) { const c = body[i]; if (c !== '\\') { b.push(body.charCodeAt(i) & 255); continue; } const n = body[++i]; if (/[0-7]/.test(n)) { let o = n; while (o.length < 3 && /[0-7]/.test(body[i + 1] || '')) o += body[++i]; b.push(parseInt(o, 8) & 255); } else b.push({ n: 10, r: 13, t: 9, b: 8, f: 12 }[n] ?? n.charCodeAt(0)); } }
+  if (b[0] === 0xFE && b[1] === 0xFF) { let o = ''; for (let i = 2; i + 1 < b.length; i += 2) o += String.fromCharCode(b[i] << 8 | b[i + 1]); return o; }
+  return b.map(c => String.fromCharCode(c)).join('');
+}
+async function actualTexts(bytes, pageNo) {
+  const PL = window.PDFLib; if (!PL || !bytes) return null;
+  let d = ACTUAL_CACHE.get(bytes); if (!d) { d = await PL.PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false }); ACTUAL_CACHE.set(bytes, d); }
+  const node = d.getPages()[pageNo - 1]?.node; if (!node) return null;
+  let c = node.Contents(); if (!c) return null; const parts = [];
+  const take = o => { const x = d.context.lookup(o); if (x && x.constructor.name === 'PDFArray') x.asArray().forEach(take); else if (x) { try { parts.push(PL.decodePDFRawStream(x).decode()); } catch { } } };
+  take(c);
+  let txt = parts.map(u => { let o = ''; for (let i = 0; i < u.length; i += 8192) o += String.fromCharCode.apply(null, u.subarray(i, i + 8192)); return o; }).join('\n');
+  const out = [], re = /\/[^\s\/<>\[\]()]+\s*(?:<<([\s\S]*?)>>|\/[^\s\/<>\[\]()]+)\s*BDC|\/[^\s\/<>\[\]()]+\s+BMC/g; let m;
+  while ((m = re.exec(txt))) {
+    let v = null; if (m[1]) { const a = /\/ActualText\s*(<[0-9A-Fa-f\s]*>|\((?:\\.|[^\\)])*\))/.exec(m[1]); if (a) v = pdfString(a[1]); }
+    out.push(v);
+  }
+  return out;
+}
+function applyActual(tm, list) {
+  const out = []; const stack = []; let idx = 0;
+  const begins = tm.items.filter(i => i.type && /^beginMarkedContent/.test(i.type)).length; if (begins !== list.length) return null;
+  const sink = () => stack.length ? stack.at(-1).items : out;
+  for (const it of tm.items) {
+    if (it.type && /^beginMarkedContent/.test(it.type)) stack.push({ actual: list[idx++], items: [] });
+    else if (it.type === 'endMarkedContent') {
+      const g = stack.pop(); if (!g) continue; const tgt = sink();
+      if (g.actual != null && g.actual !== '' && g.items.length) {
+        const ws = i => !i.str || !i.str.trim(); let a0 = 0, a1 = g.items.length; while (a0 < a1 && ws(g.items[a0])) a0++; while (a1 > a0 && ws(g.items[a1 - 1])) a1--;
+        const core = g.items.slice(a0, a1); tgt.push(...g.items.slice(0, a0));
+        if (core.length) {
+          const real = core.find(i => i.str.trim() && !/\u0000/.test(i.str)) || core[0], first = core[0], last = core.at(-1);
+          tgt.push({ ...real, str: g.actual, transform: first.transform, width: Math.max(0.1, last.transform[4] + (last.width || 0) - first.transform[4]) });
+        }
+        tgt.push(...g.items.slice(a1));
+      } else tgt.push(...g.items);
+    } else if (it.str !== undefined) sink().push(it);
+  }
+  while (stack.length) { const g = stack.pop(); (stack.length ? stack.at(-1).items : out).push(...g.items); }
+  return { items: out, styles: tm.styles };
+}
+async function pdfRuns(page, lib, vp, extractImages, bytes) {
+  let tc = await page.getTextContent(); const runs = [], imgs = [];
+  if (bytes && tc.items.some(i => typeof i.str === 'string' && i.str.includes('\u0000'))) {
+    try { const list = await actualTexts(bytes, page.pageNumber); if (list && list.some(v => v)) { const fx = applyActual(await page.getTextContent({ includeMarkedContent: true }), list); if (fx) tc = fx; } } catch (e) { console.warn('actual text skipped', e); }
+  }
   let ops = null; try { ops = await page.getOperatorList(); } catch (e) { console.warn(e); }
   const cache = {};
   const finfo = fn => cache[fn] ||= (() => {
@@ -401,7 +451,7 @@ const hex2 = (r, g, b) => [r, g, b].map(v => Math.max(0, Math.min(255, Math.roun
 function pdfShapes(ops, lib, vp) {
   const O = lib.OPS, fills = [], N = ops.fnArray.length; if (N > 60000) return { fills };
   const mul = (m, n) => [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]];
-  let ctm = [1, 0, 0, 1, 0, 0], fc = '000000', sc = '000000', lw = 1, sub = []; const stack = [];
+  let ctm = [1, 0, 0, 1, 0, 0], fc = '000000', sc = '000000', lw = 1, sub = [], fpat = false; const stack = [];
   const pt = (x, y) => vp.convertToViewportPoint(ctm[0] * x + ctm[2] * y + ctm[4], ctm[1] * x + ctm[3] * y + ctm[5]);
   const addPath = a => {
     if (!a || !a[0] || !a[1]) return; const pops = a[0], co = a[1]; let ci = 0, cur = null;
@@ -422,7 +472,7 @@ function pdfShapes(ops, lib, vp) {
       const xs = p.map(q => q[0]), ys = p.map(q => q[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
       if (!p.every(q => (Math.abs(q[0] - x0) < 0.4 || Math.abs(q[0] - x1) < 0.4) && (Math.abs(q[1] - y0) < 0.4 || Math.abs(q[1] - y1) < 0.4))) continue;
       const isRect = p.length >= 4 && x1 - x0 > 0.05 && y1 - y0 > 0.05, sw = Math.max(0.3, lw * Math.hypot(ctm[0], ctm[1]) * vp.scale);
-      if (fill && isRect && fills.length < 4000) fills.push({ x: x0, y: y0, w: x1 - x0, h: y1 - y0, c: fc });
+      if (fill && isRect && fills.length < 4000) fills.push({ x: x0, y: y0, w: x1 - x0, h: y1 - y0, c: fc, pat: fpat });
       if (stroke && fills.length < 4000) {
         if (isRect) { fills.push({ x: x0, y: y0 - sw / 2, w: x1 - x0, h: sw, c: sc, line: 1 }, { x: x0, y: y1 - sw / 2, w: x1 - x0, h: sw, c: sc, line: 1 }, { x: x0 - sw / 2, y: y0, w: sw, h: y1 - y0, c: sc, line: 1 }, { x: x1 - sw / 2, y: y0, w: sw, h: y1 - y0, c: sc, line: 1 }); }
         else if (p.length === 2) { if (Math.abs(y1 - y0) < 0.4) fills.push({ x: x0, y: (y0 + y1) / 2 - sw / 2, w: x1 - x0, h: sw, c: sc, line: 1 }); else if (Math.abs(x1 - x0) < 0.4) fills.push({ x: (x0 + x1) / 2 - sw / 2, y: y0, w: sw, h: y1 - y0, c: sc, line: 1 }); }
@@ -432,12 +482,13 @@ function pdfShapes(ops, lib, vp) {
   };
   for (let k = 0; k < N; k++) {
     const fn = ops.fnArray[k], a = ops.argsArray[k];
-    if (fn === O.save) stack.push([ctm.slice(), fc, sc, lw]);
-    else if (fn === O.restore) { const s = stack.pop(); if (s) [ctm, fc, sc, lw] = s; }
+    if (fn === O.save) stack.push([ctm.slice(), fc, sc, lw, fpat]);
+    else if (fn === O.restore) { const s = stack.pop(); if (s) [ctm, fc, sc, lw, fpat] = s; }
     else if (fn === O.transform) ctm = mul(ctm, a);
-    else if (fn === O.paintFormXObjectBegin) { stack.push([ctm.slice(), fc, sc, lw]); if (a && a[0]) ctm = mul(ctm, a[0]); }
-    else if (fn === O.paintFormXObjectEnd) { const s = stack.pop(); if (s) [ctm, fc, sc, lw] = s; }
-    else if (fn === O.setFillRGBColor) fc = hex2(a[0], a[1], a[2]);
+    else if (fn === O.paintFormXObjectBegin) { stack.push([ctm.slice(), fc, sc, lw, fpat]); if (a && a[0]) ctm = mul(ctm, a[0]); }
+    else if (fn === O.paintFormXObjectEnd) { const s = stack.pop(); if (s) [ctm, fc, sc, lw, fpat] = s; }
+    else if (fn === O.setFillRGBColor) { fc = hex2(a[0], a[1], a[2]); fpat = false; }
+    else if (fn === O.setFillColorN) fpat = true;
     else if (fn === O.setStrokeRGBColor) sc = hex2(a[0], a[1], a[2]);
     else if (fn === O.setLineWidth) lw = a[0];
     else if (fn === O.constructPath) addPath(a);
@@ -466,6 +517,20 @@ function colourRuns(runs, canvas, sc) {
     far.sort((a, b) => b[0] - a[0]); const top = far.slice(0, Math.max(3, Math.ceil(far.length * 0.12))), m = [0, 1, 2].map(j => top.reduce((s, q) => s + q[1][j], 0) / top.length);
     if (dist(m, [0, 0, 0]) < 90) continue;
     r.c = hex2(m[0], m[1], m[2]);
+  }
+}
+
+/* gradient or pattern fills have no single colour: take it from the rendered page */
+function sampleFills(fills, canvas, sc) {
+  let d; const W = canvas.width, H = canvas.height; try { d = canvas.getContext('2d').getImageData(0, 0, W, H).data; } catch { return; }
+  for (const f of fills) {
+    if (!f.pat || f.line || Math.min(f.w, f.h) < 4) continue;
+    const pts = []; const ix = Math.min(3, f.w / 4), iy = Math.min(3, f.h / 4);
+    for (const [fx, fy] of [[0, 0], [1, 0], [0, 1], [1, 1], [0.5, 0], [0.5, 1], [0, 0.5], [1, 0.5]]) {
+      const x = Math.round((f.x + ix + fx * (f.w - 2 * ix)) * sc), y = Math.round((f.y + iy + fy * (f.h - 2 * iy)) * sc); if (x < 0 || y < 0 || x >= W || y >= H) continue;
+      const i = (y * W + x) * 4; pts.push([d[i], d[i + 1], d[i + 2]]);
+    }
+    if (!pts.length) continue; const m = [0, 1, 2].map(j => pts.reduce((s, p) => s + p[j], 0) / pts.length); f.c = hex2(m[0], m[1], m[2]);
   }
 }
 
@@ -575,7 +640,7 @@ function rowToLine(row) {
 const buildLines = runs => clusterRows(runs).map(rowToLine).filter(Boolean).sort((a, b) => a.y - b.y);
 
 function findGutter(rows, L, R) {
-  if (rows.length < 10) return null;
+  if (rows.length < 4) return null;
   const W = R - L, bins = new Array(Math.ceil(W) + 2).fill(0);
   for (const l of rows) for (const s of l.r) for (let x = Math.max(0, Math.floor(s.x - L)); x <= Math.min(bins.length - 1, Math.ceil(s.x + s.w - L)); x++) bins[x]++;
   let best = null, st = -1; const hi = Math.ceil(W * 0.7);
@@ -589,7 +654,7 @@ function findGutter(rows, L, R) {
     const a = l.r.filter(s => s.x + s.w / 2 < gx), b = l.r.filter(s => s.x + s.w / 2 >= gx);
     if (a.length && b.length) { both++; const aw = Math.max(...a.map(s => s.x + s.w)) - Math.min(...a.map(s => s.x)), bw = Math.max(...b.map(s => s.x + s.w)) - Math.min(...b.map(s => s.x)); if (aw >= 0.55 * (gx - L) && bw >= 0.55 * (R - gx)) full++; }
   }
-  return both >= 5 && full >= 0.5 * both ? gx : null;
+  return both >= 4 && full >= 0.5 * both ? gx : null;
 }
 
 function layoutPage(runs, imgs, W, H, shapes) {
@@ -823,7 +888,7 @@ async function buildLayoutDocx(pages, sections) {
   const ctx = { img: 0, media: [], cont: !sections }; let body = '';
   const NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"';
   pages.forEach((pg, pi) => {
-    pg.L = Math.max(10, Math.min(pg.L, pg.W * 0.45)); pg.R = Math.min(pg.W - 8, Math.max(pg.R, pg.W * 0.55)); pg.topM = Math.max(10, Math.min((pg.top || 36) - 1, pg.H * 0.4));
+    pg.L = Math.max(10, Math.min(pg.L, pg.W * 0.45)); pg.R = Math.min(pg.W - 8, Math.max(pg.R, pg.W * 0.55)); pg.topM = Math.max(0, Math.min((pg.top ?? 36) - 1, pg.H * 0.4));
     const first = pages[0]; if (!sections && pi) { pg.L = first.L; pg.R = first.R; pg.topM = first.topM; pg.W = first.W; pg.H = first.H; }
     let x = docxPage(pg, ctx);
     if (!x) x = '<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/></w:pPr></w:p>';
@@ -856,18 +921,22 @@ async function ocrRuns(canvas, scale, lang, label) {
   }
   return { runs, conf: data.confidence };
 }
-async function layoutForPage(doc, n, mode, lang, label, lib) {
+let ocrChain = Promise.resolve();
+const ocrOnce = fn => { const run = ocrChain.then(fn, fn); ocrChain = run.catch(() => { }); return run; };
+async function layoutForPage(doc, n, mode, lang, label, lib, bytes) {
   const page = await doc.getPage(n), vp = page.getViewport({ scale: 1 });
   if (mode !== 'ocr') {
-    const { runs, imgs, shapes } = await pdfRuns(page, lib, vp, true);
+    const { runs, imgs, shapes } = await pdfRuns(page, lib, vp, true, bytes);
     const chars = runs.reduce((s, r) => s + r.s.trim().length, 0), dev = runs.filter(r => INDIC.test(r.s)), broken = dev.length > 8 && dev.filter(r => /[\uFFFD]/.test(r.s)).length > dev.length * 0.15;
     if (mode === 'text' || (chars >= 25 && !(mode === 'auto' && broken))) {
-      try { const csc = Math.min(2, 2600 / Math.max(vp.width, vp.height)), rc = await render(doc, n, csc); colourRuns(runs, rc.canvas, csc); rc.canvas.width = 0; } catch (e) { console.warn('colours skipped', e); }
+      try { const csc = Math.min(1.6, 2000 / Math.max(vp.width, vp.height)), rc = await render(doc, n, csc); colourRuns(runs, rc.canvas, csc); if (shapes) sampleFills(shapes.fills, rc.canvas, csc); rc.canvas.width = 0; } catch (e) { console.warn('colours skipped', e); }
       return { pg: layoutPage(runs, imgs, vp.width, vp.height, shapes), ocr: false };
     }
   }
-  const sc = Math.min(4, 2400 / Math.max(vp.width, vp.height)), r = await render(doc, n, sc), o = await ocrRuns(r.canvas, sc, lang, label); r.canvas.width = 0;
-  return { pg: layoutPage(o.runs, [], vp.width, vp.height), ocr: true, conf: o.conf };
+  return ocrOnce(async () => {
+    const sc = Math.min(4, 2400 / Math.max(vp.width, vp.height)), r = await render(doc, n, sc), o = await ocrRuns(r.canvas, sc, lang, label); r.canvas.width = 0;
+    return { pg: layoutPage(o.runs, [], vp.width, vp.height), ocr: true, conf: o.conf };
+  });
 }
 
 const LANGS = [['eng', 'English'], ['hin+eng', 'Hindi + English'], ['hin', 'Hindi only']];
@@ -886,12 +955,22 @@ const ocrTools = {
         if (idx.length > 300) fail('Please convert at most 300 pages at a time.');
         const pages = [], confs = []; let ocrCount = 0; stop.hidden = false; const lib = await pdfjs();
         try {
-          for (const [k, i] of idx.entries()) {
-            stopped(); const label = `Page ${k + 1} of ${idx.length}`; say(label + '…');
-            const r = await layoutForPage(src.doc, i + 1, val('mode'), val('lang'), label, lib);
-            if (r.ocr) { ocrCount++; if (ocrCount > 40) fail('OCR is limited to 40 pages at a time in the browser. Choose a range such as 1-40.'); if (r.conf != null) confs.push(r.conf); }
-            pages.push(r.pg);
-          }
+          /* pages are read in parallel; Word layout of each page is independent of the others */
+          const lim = Math.max(2, Math.min(4, (navigator.hardwareConcurrency || 4) - 1)), mode = val('mode'), lang = val('lang'); let next = 0, done = 0, err = null;
+          const res = new Array(idx.length);
+          await Promise.all(Array.from({ length: Math.min(lim, idx.length) }, async () => {
+            while (!err) {
+              if (stopFlag) { err = new Error('Stopped. Nothing was saved.'); break; }
+              const k = next++; if (k >= idx.length) return;
+              try {
+                const r = await layoutForPage(src.doc, idx[k] + 1, mode, lang, `Page ${k + 1} of ${idx.length}`, lib, src.bytes);
+                if (r.ocr) { ocrCount++; if (ocrCount > 40) throw new Error('OCR is limited to 40 pages at a time in the browser. Choose a range such as 1-40.'); if (r.conf != null) confs.push(r.conf); }
+                res[k] = r.pg; done++; say(`Converted ${done} of ${idx.length} pages…`);
+              } catch (e) { err = err || e; }
+            }
+          }));
+          if (err) { stopFlag = false; throw err; }
+          pages.push(...res);
         } finally { stop.hidden = true; stopFlag = false; }
         if (!pages.some(p => p.blocks.length)) fail('No text was found. If the pages are scans, set "How to read pages" to OCR.');
         offer(await buildLayoutDocx(pages, val('pb') === 'yes'), stem(src.file) + '.docx', DOCX_MIME);
