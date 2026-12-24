@@ -12,6 +12,8 @@ from icons import svg as icon, HUES, net_svg  # noqa: E402
 CFG = json.loads((Path(os.environ["LUUMIYA_SITE"]) if os.environ.get("LUUMIYA_SITE") else ROOT / "site.json").read_text(encoding="utf-8"))
 BASE = CFG["url"].rstrip("/")
 ADS = bool(CFG["adsense_client"])
+ICON_VER = str(CFG.get("icon_version") or re.sub(r"[^A-Za-z0-9_-]", "", str(CFG.get("updated", "v4"))) or "v4")
+ICON_QS = f"?v={ICON_VER}"
 esc = lambda s: html.escape(str(s), quote=True)
 BY_SLUG = {t["slug"]: t for t in TOOLS}
 CATS = [("all", "All tools"), ("organize", "Organize"), ("optimize", "Optimize"), ("convert", "Convert"), ("edit", "Edit &amp; mark"), ("business", "Business")]
@@ -125,11 +127,12 @@ def page(path, title, desc, body, *, scripts=(), schema=(), index=True, ads=Fals
     head = [f"<title>{esc(title)}</title>", f'<meta name="description" content="{esc(desc)}">', f'<link rel="canonical" href="{url}">',
             f'<meta property="og:title" content="{esc(title)}">', f'<meta property="og:description" content="{esc(desc)}">',
             f'<meta property="og:url" content="{url}">', f'<meta property="og:type" content="{"article" if kind == "guide" else "website"}">',
-            f'<meta property="og:site_name" content="{esc(CFG["name"])}">', f'<meta property="og:image" content="{BASE}/og.png">',
+            f'<meta property="og:site_name" content="{esc(CFG["name"])}">', f'<meta property="og:image" content="{BASE}/og.png{ICON_QS}">',
             '<meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">',
-            '<meta name="twitter:card" content="summary_large_image">', f'<meta name="twitter:image" content="{BASE}/og.png">',
+            '<meta name="twitter:card" content="summary_large_image">', f'<meta name="twitter:image" content="{BASE}/og.png{ICON_QS}">',
             '<meta name="theme-color" content="#5b3df5">', '<link rel="manifest" href="/manifest.webmanifest">',
-            '<link rel="apple-touch-icon" href="/apple-touch-icon.png?v=3">']
+            f'<link rel="shortcut icon" href="/favicon.ico{ICON_QS}">',
+            f'<link rel="apple-touch-icon" href="/apple-touch-icon.png{ICON_QS}">']
     head.append('<meta name="robots" content="noindex,nofollow">' if not index else '<meta name="robots" content="index,follow,max-image-preview:large">')
     if CFG["google_site_verification"]:
         head.append(f'<meta name="google-site-verification" content="{esc(CFG["google_site_verification"])}">')
@@ -147,10 +150,12 @@ def page(path, title, desc, body, *, scripts=(), schema=(), index=True, ads=Fals
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 {chr(10).join(head)}
-<link rel="icon" href="/favicon.ico?v=3" sizes="48x48">
-<link rel="icon" href="/favicon.svg?v=3" type="image/svg+xml" sizes="any">
-<link rel="icon" href="/icon-96.png?v=3" type="image/png" sizes="96x96">
-<link rel="icon" href="/icon-192.png?v=3" type="image/png" sizes="192x192">
+<link rel="icon" href="/favicon.ico{ICON_QS}" sizes="48x48">
+<link rel="icon" href="/favicon.svg{ICON_QS}" type="image/svg+xml" sizes="any">
+<link rel="icon" href="/icon-48.png{ICON_QS}" type="image/png" sizes="48x48">
+<link rel="icon" href="/icon-96.png{ICON_QS}" type="image/png" sizes="96x96">
+<link rel="icon" href="/icon-192.png{ICON_QS}" type="image/png" sizes="192x192">
+<link rel="icon" href="/icon-512.png{ICON_QS}" type="image/png" sizes="512x512">
 <link rel="preload" href="/fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/css/style.css">
 <script src="/js/theme.js"></script>
@@ -241,7 +246,7 @@ def build():
          "Free private PDF tools: merge, split, compress to KB, redact, sign, rotate, convert, resize photos and make invoices. Processed in your browser, never uploaded.",
          home, scripts=[APP], ads=True,
          schema=[{"@type": "WebSite", "name": CFG["name"], "url": BASE + "/"},
-                 {"@type": "Organization", "name": CFG["name"], "url": BASE + "/", "email": CFG["email"], "logo": BASE + "/icon-512.png"},
+                 {"@type": "Organization", "name": CFG["name"], "url": BASE + "/", "email": CFG["email"], "logo": BASE + f"/icon-512.png{ICON_QS}"},
                  {"@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": q, "acceptedAnswer": {"@type": "Answer", "text": a}} for q, a in HOME_FAQ]}])
 
     # ---------- tool pages ----------
@@ -291,8 +296,8 @@ def build():
 {ad()}
 <section class="block"><h2>Read next</h2>{guide_cards(related)}</section>"""
         page("/blog/" + slug, g["title"] + " | Luumiya", g["desc"], body, ads=True, kind="guide",
-             schema=[{"@type": "BlogPosting", "headline": g["title"], "description": g["desc"], "datePublished": CFG["updated"], "dateModified": CFG["updated"], "image": BASE + "/og.png",
-                      "author": {"@type": "Person", "name": CFG["owner"]}, "publisher": {"@type": "Organization", "name": CFG["name"], "logo": {"@type": "ImageObject", "url": BASE + "/icon-512.png"}},
+             schema=[{"@type": "BlogPosting", "headline": g["title"], "description": g["desc"], "datePublished": CFG["updated"], "dateModified": CFG["updated"], "image": BASE + f"/og.png{ICON_QS}",
+                      "author": {"@type": "Person", "name": CFG["owner"]}, "publisher": {"@type": "Organization", "name": CFG["name"], "logo": {"@type": "ImageObject", "url": BASE + f"/icon-512.png{ICON_QS}"}},
                       "mainEntityOfPage": f"{BASE}/blog/{slug}"}, bc])
 
     # ---------- content pages ----------
@@ -308,7 +313,8 @@ def build():
         for i, hd in enumerate(heads, 1):
             body = body.replace(f"<h2>{hd}</h2>", f'<h2 id="s{i}">{hd}</h2>', 1)
         if len(heads) >= 5:
-            toc = '<nav class="toc" aria-label="On this page"><b>On this page</b><ol>' + "".join(f'<li><a href="#s{i}">{re.sub(r"^\d+\. ", "", hd)}</a></li>' for i, hd in enumerate(heads, 1)) + "</ol></nav>"
+            toc_items = "".join(f'<li><a href="#s{i}">{re.sub(r"^\d+\. ", "", hd)}</a></li>' for i, hd in enumerate(heads, 1))
+            toc = f'<nav class="toc" aria-label="On this page"><b>On this page</b><ol>{toc_items}</ol></nav>'
             body = body.replace("</p>", "</p>" + toc, 1)
         nav, bc = crumbs(("/" + f.stem, re.sub(r" [–-] .*", "", title)))
         show_ads = f.stem not in ("contact", "privacy-policy", "terms", "disclaimer")  # no ads on forms and legal pages
@@ -346,15 +352,32 @@ def build():
     h = h.replace("</body>", '<script src="/search-index.js" defer></script><script src="/js/search.js" defer></script>\n</body>')
     home_file.write_text(h, encoding="utf-8")
     (DIST / "favicon.svg").write_text(logo_svg("lgf").replace("<svg ", '<svg xmlns="http://www.w3.org/2000/svg" ', 1))
-    (DIST / "manifest.webmanifest").write_text(json.dumps({"name": "Luumiya PDF Tools", "short_name": "Luumiya", "start_url": "/", "display": "standalone", "background_color": "#f6f3ff", "theme_color": "#5b3df5",
-        "icons": [{"src": "/icon-192.png?v=3", "sizes": "192x192", "type": "image/png", "purpose": "any"}, {"src": "/icon-512.png?v=3", "sizes": "512x512", "type": "image/png", "purpose": "any"}]}))
+    (DIST / "manifest.webmanifest").write_text(json.dumps({
+        "name": "Luumiya PDF Tools",
+        "short_name": "Luumiya",
+        "start_url": "/",
+        "display": "standalone",
+        "background_color": "#f6f3ff",
+        "theme_color": "#5b3df5",
+        "icons": [
+            {"src": f"/icon-48.png{ICON_QS}", "sizes": "48x48", "type": "image/png", "purpose": "any"},
+            {"src": f"/icon-96.png{ICON_QS}", "sizes": "96x96", "type": "image/png", "purpose": "any"},
+            {"src": f"/icon-192.png{ICON_QS}", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+            {"src": f"/icon-512.png{ICON_QS}", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+        ],
+    }))
 
     headers = ["/*", "  X-Content-Type-Options: nosniff", "  Referrer-Policy: strict-origin-when-cross-origin", "  X-Frame-Options: DENY",
                "  Permissions-Policy: camera=(), microphone=(), geolocation=()",
                "  Cross-Origin-Opener-Policy: same-origin-allow-popups",
                "  Strict-Transport-Security: max-age=31536000; includeSubDomains",
                "/fonts/*", "  Cache-Control: public, max-age=31536000, immutable",
-               "/favicon.ico", "  Cache-Control: public, max-age=86400", "/favicon.svg", "  Cache-Control: public, max-age=86400", "/icon-*.png", "  Cache-Control: public, max-age=86400", "/apple-touch-icon.png", "  Cache-Control: public, max-age=86400", "/vendor/*", "  Cache-Control: public, max-age=2592000"]
+               "/favicon.ico", "  Cache-Control: public, max-age=3600, must-revalidate",
+               "/favicon.svg", "  Cache-Control: public, max-age=3600, must-revalidate",
+               "/icon-*.png", "  Cache-Control: public, max-age=3600, must-revalidate",
+               "/apple-touch-icon.png", "  Cache-Control: public, max-age=3600, must-revalidate",
+               "/manifest.webmanifest", "  Cache-Control: public, max-age=3600, must-revalidate",
+               "/vendor/*", "  Cache-Control: public, max-age=2592000"]
     gc, gs, gi = ("https://accounts.google.com/gsi/client", "https://accounts.google.com/gsi/style", "https://*.googleusercontent.com") if CFG.get("google_client_id") else ("", "", "")
     g = "https://accounts.google.com/gsi/" if CFG.get("google_client_id") else ""
     if not ADS:  # AdSense loads from many domains, so the strict policy applies only while ads are off
