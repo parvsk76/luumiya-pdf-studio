@@ -130,8 +130,7 @@ def page(path, title, desc, body, *, scripts=(), schema=(), index=True, ads=Fals
             f'<meta property="og:site_name" content="{esc(CFG["name"])}">', f'<meta property="og:image" content="{BASE}/og.png{ICON_QS}">',
             '<meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">',
             '<meta name="twitter:card" content="summary_large_image">', f'<meta name="twitter:image" content="{BASE}/og.png{ICON_QS}">',
-            '<meta name="theme-color" content="#5b3df5">', '<link rel="manifest" href="/manifest.webmanifest">',
-            f'<link rel="shortcut icon" href="/favicon.ico{ICON_QS}">',
+            '<meta name="theme-color" content="#5b3df5">', f'<link rel="manifest" href="/manifest.webmanifest{ICON_QS}">',
             f'<link rel="apple-touch-icon" href="/apple-touch-icon.png{ICON_QS}">']
     head.append('<meta name="robots" content="noindex,nofollow">' if not index else '<meta name="robots" content="index,follow,max-image-preview:large">')
     if CFG["google_site_verification"]:
@@ -150,12 +149,7 @@ def page(path, title, desc, body, *, scripts=(), schema=(), index=True, ads=Fals
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 {chr(10).join(head)}
-<link rel="icon" href="/favicon.ico{ICON_QS}" sizes="48x48">
-<link rel="icon" href="/favicon.svg{ICON_QS}" type="image/svg+xml" sizes="any">
-<link rel="icon" href="/icon-48.png{ICON_QS}" type="image/png" sizes="48x48">
-<link rel="icon" href="/icon-96.png{ICON_QS}" type="image/png" sizes="96x96">
 <link rel="icon" href="/icon-192.png{ICON_QS}" type="image/png" sizes="192x192">
-<link rel="icon" href="/icon-512.png{ICON_QS}" type="image/png" sizes="512x512">
 <link rel="preload" href="/fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/css/style.css">
 <script src="/js/theme.js"></script>
