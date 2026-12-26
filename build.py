@@ -76,9 +76,9 @@ def guide_cards(slugs):
 
 def ad():
     """Ad slot: only inside content areas, well below tools and forms. Empty until AdSense is configured."""
-    if not (ADS and CFG["adsense_slot"]):
+    if not (ADS and CFG.get("adsense_slot")):
         return ""
-    return (f'<aside class="ad" aria-label="Advertisement"><small>Advertisement</small><ins class="adsbygoogle" style="display:block" '
+    return (f'<aside class="ad" aria-label="Advertisement"><small>Advertisement</small><ins class="adsbygoogle" style="display:block;min-height:90px" '
             f'data-ad-client="{esc(CFG["adsense_client"])}" data-ad-slot="{esc(CFG["adsense_slot"])}" data-ad-format="auto" data-full-width-responsive="true"></ins>'
             '<script src="/js/ads.js" defer></script></aside>')
 
@@ -338,7 +338,13 @@ def build():
     # ---------- machine files ----------
     urls = "".join(f"<url><loc>{BASE}{p['url']}</loc><lastmod>{CFG['updated']}</lastmod><priority>{'1.0' if p['url'] == '/' else '0.9' if p['kind'] == 'tool' else '0.7' if p['kind'] == 'guide' else '0.4'}</priority></url>\n" for p in PAGES)
     (DIST / "sitemap.xml").write_text(f'<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n{urls}</urlset>\n', encoding="utf-8")
-    (DIST / "robots.txt").write_text(f"User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /admin\n\nSitemap: {BASE}/sitemap.xml\n")
+    (DIST / "robots.txt").write_text(
+        "User-agent: Mediapartners-Google\nAllow: /\n\n"
+        "User-agent: Google-Display-Ads-Bot\nAllow: /\n\n"
+        "User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /admin\n\n"
+        f"Sitemap: {BASE}/sitemap.xml\n",
+        encoding="utf-8",
+    )
     index = [{"url": p["url"], "title": p["title"], "desc": p["desc"], "type": p["kind"]} for p in PAGES]
     (DIST / "search-index.js").write_text("window.SEARCH_INDEX=" + json.dumps(index, ensure_ascii=False) + ";\n", encoding="utf-8")
     home_file = DIST / "index.html"
