@@ -149,6 +149,8 @@ def page(path, title, desc, body, *, scripts=(), schema=(), index=True, ads=Fals
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 {chr(10).join(head)}
+<link rel="icon" href="/favicon.ico{ICON_QS}" sizes="any">
+<link rel="icon" href="/favicon.svg{ICON_QS}" type="image/svg+xml">
 <link rel="icon" href="/icon-192.png{ICON_QS}" type="image/png" sizes="192x192">
 <link rel="preload" href="/fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/css/style.css">
@@ -204,6 +206,8 @@ def reviews_block():
 def build():
     shutil.rmtree(DIST, ignore_errors=True)
     shutil.copytree(SRC / "static", DIST)
+    if not (DIST / "favicon.ico").exists() and (DIST / "icon-192.png").exists():
+        shutil.copyfile(DIST / "icon-192.png", DIST / "favicon.ico")
 
     # ---------- home ----------
     n = len(TOOLS)
