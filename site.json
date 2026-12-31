@@ -4,13 +4,14 @@
   "owner": "Parveen Kumar",
   "email": "vaniparveenhindi@gmail.com",
   "address": "Hansi, Haryana, India, 125033",
-  "updated": "2026-12-25",
+  "updated": "2026-12-30",
   "icon_version": "v5",
   "adsense_client": "",
   "adsense_slot": "",
   "google_site_verification": "",
   "google_client_id": "273213293792-c1rr384bo3tgg6ve1iknrbe71a6a3ggk.apps.googleusercontent.com",
   "require_login_for_download": false,
+  "server_convert": false,
   "network": [
     {
       "name": "Luumiya Studio",

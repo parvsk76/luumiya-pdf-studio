@@ -19,7 +19,7 @@ The OCR engine is Tesseract, a well-known open-source project, and it is hosted 
 ## Step by step
 1. Open [PDF to Word](/pdf-to-word) and choose your file.
 2. Choose the language. Use English for English pages, Hindi + English for mixed pages, and Hindi only for pure Hindi.
-3. Keep the reading mode on Automatic. Choose OCR for every page only if copied text looks like nonsense.
+3. Keep the suggested OCR option. Under More options, turn on "Run OCR on every page" only if copied text looks like nonsense.
 4. If the file is long, type a page range such as 1-20.
 5. Press Convert to Word and wait. Each page is reported as it is processed. You can press Stop.
 6. Download the file, open it in Word and proofread.

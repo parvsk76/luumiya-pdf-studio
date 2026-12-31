@@ -6,12 +6,23 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 SRC, DIST = ROOT / "src", ROOT / "dist"
 sys.path.insert(0, str(SRC / "content"))
-from tools import TOOLS, WHY, TIPS, USES, HOW  # noqa: E402
+from tools import TOOLS, WHY, TIPS, USES, HOW, SERVER_P2W  # noqa: E402
 from icons import svg as icon, HUES, net_svg  # noqa: E402
 
 CFG = json.loads((Path(os.environ["LUUMIYA_SITE"]) if os.environ.get("LUUMIYA_SITE") else ROOT / "site.json").read_text(encoding="utf-8"))
 BASE = CFG["url"].rstrip("/")
 ADS = bool(CFG["adsense_client"])
+SERVER = bool(CFG.get("server_convert"))  # opt-in upload mode for PDF to Word; needs the converter service
+# Sitewide privacy wording must stay true when the one upload option is switched on.
+EXCEPT = " The only exception is the optional Server mode of PDF to Word, which you have to choose yourself." if SERVER else ""
+if SERVER:
+    for t in TOOLS:
+        if t["id"] == "pdf-to-word":
+            t["desc"] = SERVER_P2W["desc"]
+            t["intro"] = t["intro"].replace(" All of it runs inside your browser.", SERVER_P2W["intro"])
+            t["limits"] = t["limits"] + [SERVER_P2W["limit"]]
+            t["faq"] = [SERVER_P2W["faq"]] + [f for f in t["faq"] if "upload" not in f[0].lower()]
+    HOW["pdf-to-word"] += SERVER_P2W["how"]
 ICON_VER = str(CFG.get("icon_version") or re.sub(r"[^A-Za-z0-9_-]", "", str(CFG.get("updated", "v4"))) or "v4")
 ICON_QS = f"?v={ICON_VER}"
 esc = lambda s: html.escape(str(s), quote=True)
@@ -118,7 +129,7 @@ def footer():
     nl = "".join(f'<li><a href="{esc(n["url"])}" target="_blank" rel="noopener">{esc(n["name"])} <span aria-hidden="true">↗</span><span class="sr"> (separate website, opens in a new tab)</span></a></li>' for n in CFG.get("network", []))
     nl_col = f'<div><h2>Luumiya network</h2><ul>{nl}</ul></div>' if nl else ""
     return f"""<footer class="bottom"><div class="wrap"><div class="fgrid">
-<div><a class="logo" href="/">{logo_svg("lg2")}<span>Luumiya</span></a><p>Free PDF and document tools that run inside your browser. Your files are not uploaded.</p></div>
+<div><a class="logo" href="/">{logo_svg("lg2")}<span>Luumiya</span></a><p>Free PDF and document tools that run inside your browser. Your files are not uploaded.{EXCEPT}</p></div>
 <div><h2>Tools</h2><ul>{tl}</ul></div><div><h2>Popular guides</h2><ul>{gl}</ul></div><div><h2>Company</h2><ul>{co}</ul></div>{nl_col}</div>
 <p class="fine">© {CFG["updated"][:4]} {esc(CFG["name"])} · Managed by {esc(CFG["owner"])}, {esc(CFG["address"])}. Luumiya is an independent project and is not affiliated with Adobe, Google or any government body. PDF is a trademark of Adobe Inc. Tools are utilities, not legal or tax advice.</p></div></footer>"""
 
@@ -149,8 +160,6 @@ def page(path, title, desc, body, *, scripts=(), schema=(), index=True, ads=Fals
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 {chr(10).join(head)}
-<link rel="icon" href="/favicon.ico{ICON_QS}" sizes="any">
-<link rel="icon" href="/favicon.svg{ICON_QS}" type="image/svg+xml">
 <link rel="icon" href="/icon-192.png{ICON_QS}" type="image/png" sizes="192x192">
 <link rel="preload" href="/fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/css/style.css">
@@ -169,6 +178,8 @@ def page(path, title, desc, body, *, scripts=(), schema=(), index=True, ads=Fals
 </body>
 </html>
 """
+    if SERVER and path == "/pdf-to-word":
+        doc = doc.replace("<head>", '<head>\n<meta name="luumiya-server" content="1">', 1)
     out = DIST / ("index.html" if path == "/" else path.lstrip("/") + ".html")
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(doc, encoding="utf-8")
@@ -206,8 +217,9 @@ def reviews_block():
 def build():
     shutil.rmtree(DIST, ignore_errors=True)
     shutil.copytree(SRC / "static", DIST)
-    if not (DIST / "favicon.ico").exists() and (DIST / "icon-192.png").exists():
-        shutil.copyfile(DIST / "icon-192.png", DIST / "favicon.ico")
+    if SERVER:
+        q, a = HOME_FAQ[0]
+        HOME_FAQ[0] = (q, "No, with one optional exception. The tools run inside your browser. Only PDF to Word offers a Server mode, which uploads your PDF after you choose it and agree, and deletes the temporary file after conversion.")
 
     # ---------- home ----------
     n = len(TOOLS)
@@ -218,7 +230,7 @@ def build():
 <h1>PDF tools that <span class="grad-text">never touch your files</span></h1>
 <p class="lead">Merge, compress to a KB limit, split, redact, sign, rotate, number pages and convert, right in your browser. Fast on your phone, private by design, and free to use.</p>
 <div class="cta-row"><a class="btn" href="#tools">Explore {n} free tools</a><a class="btn alt" href="/compress-pdf">Compress a PDF</a></div>
-<ul class="badges"><li>No upload</li><li>No watermark</li><li>Works on mobile</li><li>Light &amp; dark mode</li></ul></div>{hero_art()}</section>
+<ul class="badges"><li>{"No upload by default" if SERVER else "No upload"}</li><li>No watermark</li><li>Works on mobile</li><li>Light &amp; dark mode</li></ul></div>{hero_art()}</section>
 <div class="marq" role="group" aria-label="Popular uses"><div>{marq}<span aria-hidden="true"></span>{marq.replace("<span>", '<span aria-hidden="true">')}</div></div>
 <section class="block" id="tools"><h2>Choose a tool</h2><label class="f narrow">Search tools and guides<input type="text" id="q" autocomplete="off" placeholder="e.g. compress to 200kb, photo 50kb, merge"></label><ul id="q-results"></ul>
 <div class="chips" role="group" aria-label="Filter tools">{chips}</div>{tools_grid(TOOLS)}</section>
@@ -226,8 +238,8 @@ def build():
 <li class="rv"><b>Choose your file</b>Drop a PDF or image. It is read on your device and is not sent anywhere.</li>
 <li class="rv"><b>Download the result</b>Open it, check it, and keep it. Close the tab and nothing stays behind.</li></ol></section>
 <section class="block"><div class="panel rv"><span class="eyebrow" style="background:rgba(255,255,255,.14);color:#fff">Privacy you can verify</span><h2>Your documents are yours</h2>
-<p>Marksheets, ID copies, salary slips and contracts should not travel to a stranger's server just to be resized or joined. Luumiya sends the <em>tool</em> to you, not your file to us.</p>
-<div><span class="stat"><b>0 bytes</b><span>of your files uploaded</span></span><span class="stat"><b>{n}</b><span>free tools</span></span><span class="stat"><b>₹0</b><span>to use every tool</span></span></div>
+<p>Marksheets, ID copies, salary slips and contracts should not travel to a stranger's server just to be resized or joined. Luumiya sends the <em>tool</em> to you, not your file to us.{EXCEPT}</p>
+<div><span class="stat"><b>0 bytes</b><span>uploaded{" in browser mode" if SERVER else " from your files"}</span></span><span class="stat"><b>{n}</b><span>free tools</span></span><span class="stat"><b>₹0</b><span>to use every tool</span></span></div>
 <div class="net" aria-hidden="true">POST /upload-your-pdf<br><span class="ok">✔ never happens</span> <span class="cur"></span></div>
 <p style="margin-bottom:0"><a href="/privacy-policy">Read the privacy policy</a> · <a href="/about">How Luumiya works</a></p></div></section>
 <section class="block"><h2>Made for everyday paperwork</h2><div class="cols"><div><p>Most document jobs are small but urgent: a recruiter wants one file, an exam portal wants a photo under 50 KB, a landlord asks for a copy of an ID, or a client needs an invoice today. Luumiya brings the common tools together in one clean place, with plain instructions and honest limits on every page.</p>
@@ -252,14 +264,26 @@ def build():
         nav, bc = crumbs(("/" + t["slug"], t["name"]))
         li = lambda xs: "".join(f"<li>{esc(x)}</li>" for x in xs)
         more = [x for x in TOOLS if x is not t and x["cat"] == t["cat"]] + [x for x in TOOLS if x is not t and x["cat"] != t["cat"]]
+        upload = SERVER and t["id"] == "pdf-to-word"
+        private = ("In Browser mode everything runs on your own device and the file is not sent anywhere. In Server mode, which you must choose and agree to, the file is uploaded as described above." if upload else
+                   'Everything above runs on your own device. Nothing is sent to Luumiya or to any other server, and you can confirm that in the Network tab of your browser\'s developer tools (see <a href="/blog/browser-based-vs-upload-pdf-tools">how to check</a>).')
+        notice = ""
+        if t["id"] == "pdf-to-word":
+            up = ("<li><strong>Upload disclosure:</strong> Browser mode uploads nothing. Server mode sends your PDF through Cloudflare to our converter, and the temporary file is deleted right after conversion.</li>" if SERVER
+                  else "<li><strong>Privacy:</strong> your PDF is converted on your device and is not uploaded.</li>")
+            notice = f'''<section class="block narrow" aria-labelledby="before"><h2 id="before">Before you convert</h2><ul>{up}
+<li><strong>Copyright:</strong> convert only documents that you own or are allowed to copy and edit. Fonts, images and text stay the property of their owners.</li>
+<li><strong>Proofread:</strong> no converter is exact. Compare the Word file with the PDF, especially numbers, names, tables and dates, and test any barcode or QR code before you use it.</li></ul>
+<p><a href="/privacy-policy">Privacy policy</a> · <a href="/disclaimer">Disclaimer</a></p></section>'''
         body = f"""{nav}<section class="tool-hero" style="{colors(t)}">{tile(t, "xl", True)}<div><h1>{esc(t["h1"])}</h1><p class="lead">{esc(t["intro"])}</p></div></section>
-<ul class="badges"><li>Files stay on your device</li><li>Free, no watermark</li><li>Sign in only to download</li></ul>
+<ul class="badges"><li>{"No upload in Browser mode" if upload else "Files stay on your device"}</li><li>Free, no watermark</li><li>Sign in only to download</li></ul>
 <div class="tool" style="{colors(t)}"><div id="app" data-tool="{t["id"]}"><p>Loading the tool…</p></div><noscript><p>Please enable JavaScript to use this tool.</p></noscript></div>
 <p id="presets"></p>
+{notice}
 <section class="block narrow"><h2>Why use {esc(t["name"])}?</h2><p>{esc(WHY[t["id"]])}</p></section>
 <section class="block"><h2>How to use {esc(t["name"])}</h2><ol class="flow">{li(t["steps"])}</ol></section>
 <section class="block narrow"><h2>Where {esc(t["name"])} is useful</h2><ul>{li(USES[t["id"]])}</ul></section>
-<section class="block narrow"><h2>How {esc(t["name"])} works and why your file stays private</h2><p>{esc(HOW[t["id"]])}</p><p>Everything above runs on your own device. Nothing is sent to Luumiya or to any other server, and you can confirm that in the Network tab of your browser's developer tools (see <a href="/blog/browser-based-vs-upload-pdf-tools">how to check</a>). Speed depends on your phone or computer.</p></section>
+<section class="block narrow"><h2>How {esc(t["name"])} works and {"where your file goes" if upload else "why your file stays private"}</h2><p>{esc(HOW[t["id"]])}</p><p>{private} Speed depends on your phone or computer.</p></section>
 <section class="block narrow"><h2>Tips for better results</h2><ul>{li(TIPS[t["id"]])}</ul>
 </section>
 <div class="cols"><section><h2>Good to know</h2><ul class="good">{li(t["limits"])}</ul></section>
@@ -289,7 +313,7 @@ def build():
         related = list(dict.fromkeys(s for s in same + [slugs[(i + k) % len(slugs)] for k in (1, 2, 3, 4)] if s != slug))[:3]
         body = f"""{nav}<article class="prose"><h1>{esc(g["title"])}</h1><p class="lead">{esc(g["desc"])}</p>
 <p><small>By {esc(CFG["owner"])} · Updated {CFG["updated"]} · {max(1, round(g["words"] / 200))} min read</small></p>
-<a class="card" href="/{t["slug"]}" style="{colors(t)};margin:18px 0">{tile(t, "lg", True)}<span><b>Try it now: {esc(t["name"])}</b><small>Free, and your file is not uploaded.</small></span></a>
+<a class="card" href="/{t["slug"]}" style="{colors(t)};margin:18px 0">{tile(t, "lg", True)}<span><b>Try it now: {esc(t["name"])}</b><small>{"Free, with a no-upload browser mode." if SERVER and t["id"] == "pdf-to-word" else "Free, and your file is not uploaded."}</small></span></a>
 {markdown(g["body"])}</article>
 {ad()}
 <section class="block"><h2>Read next</h2>{guide_cards(related)}</section>"""

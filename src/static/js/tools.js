@@ -1,4 +1,5 @@
-/* Luumiya tools: every file is processed in this browser tab. Nothing here sends file data anywhere. */
+/* Luumiya tools: files are processed in this browser tab. The one exception is the opt-in Server mode of
+   PDF to Word (serverConvert), which uploads a PDF only after the visitor selects it and ticks the consent box. */
 const app = document.getElementById('app');
 const tool = app.dataset.tool;
 const { PDFDocument, degrees, StandardFonts, rgb } = window.PDFLib || {};
@@ -923,13 +924,109 @@ async function ocrRuns(canvas, scale, lang, label) {
 }
 let ocrChain = Promise.resolve();
 const ocrOnce = fn => { const run = ocrChain.then(fn, fn); ocrChain = run.catch(() => { }); return run; };
+/* Vector charts, barcodes, QR codes and stencil images cannot be rebuilt as Word text or tables.
+   Find the areas they cover, so that those areas can be copied from the rendered page as pictures. */
+function graphicRegions(ops, lib, vp, runs) {
+  const O = lib.OPS, N = ops.fnArray.length; if (N > 60000) return [];
+  const mul = (m, n) => [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]];
+  let ctm = [1, 0, 0, 1, 0, 0], fc = '000000', pending = []; const stack = [], paths = [], masks = [];
+  const pt = (x, y) => vp.convertToViewportPoint(ctm[0] * x + ctm[2] * y + ctm[4], ctm[1] * x + ctm[3] * y + ctm[5]);
+  const boxOf = pts => { const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]); return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) }; };
+  const addPath = ([pops, co]) => {
+    let ci = 0, cur = null;
+    const end = () => { if (cur && cur.pts.length > 1) { const b = Object.assign(boxOf(cur.pts), { art: cur.art, rect: cur.rect }); if (!b.rect) b.rect = !b.art && cur.pts.length >= 4; pending.push(b); } cur = null; };
+    const line = p => { const q = cur.pts.at(-1); if (Math.abs(p[0] - q[0]) > 1 && Math.abs(p[1] - q[1]) > 1) cur.art++; cur.pts.push(p); };
+    for (const op of pops) {
+      if (op === O.moveTo) { end(); cur = { pts: [pt(co[ci], co[ci + 1])], art: 0 }; ci += 2; }
+      else if (op === O.lineTo) { if (cur) line(pt(co[ci], co[ci + 1])); ci += 2; }
+      else if (op === O.curveTo || op === O.curveTo2 || op === O.curveTo3) { const k = op === O.curveTo ? 6 : 4; if (cur) { cur.art++; for (let q = 0; q < k; q += 2) cur.pts.push(pt(co[ci + q], co[ci + q + 1])); } ci += k; }
+      else if (op === O.rectangle) { end(); const [x, y, w, hh] = [co[ci], co[ci + 1], co[ci + 2], co[ci + 3]]; ci += 4; pending.push(Object.assign(boxOf([pt(x, y), pt(x + w, y + hh), pt(x + w, y), pt(x, y + hh)]), { art: 0, rect: true })); }
+    }
+    end();
+  };
+  const commit = filled => { for (const p of pending) if (!(filled && fc === 'FFFFFF') && paths.length < 6000) paths.push({ ...p, filled, c: fc }); pending = []; };
+  for (let k = 0; k < N; k++) {
+    const fn = ops.fnArray[k], a = ops.argsArray[k];
+    if (fn === O.save) stack.push([ctm.slice(), fc]);
+    else if (fn === O.restore || fn === O.paintFormXObjectEnd) [ctm, fc] = stack.pop() || [ctm, fc];
+    else if (fn === O.paintFormXObjectBegin) { stack.push([ctm.slice(), fc]); if (a && a[0]) ctm = mul(ctm, a[0]); }
+    else if (fn === O.transform) ctm = mul(ctm, a);
+    else if (fn === O.setFillRGBColor) fc = hex2(a[0], a[1], a[2]);
+    else if (fn === O.constructPath) addPath(a);
+    else if (fn === O.fill || fn === O.eoFill || fn === O.fillStroke || fn === O.eoFillStroke || fn === O.closeFillStroke || fn === O.closeEOFillStroke) commit(true);
+    else if (fn === O.stroke || fn === O.closeStroke) commit(false);
+    else if (fn === O.endPath) pending = [];
+    else if (fn === O.paintImageMaskXObject) masks.push(boxOf([pt(0, 0), pt(1, 1), pt(1, 0), pt(0, 1)]));
+  }
+  const W = vp.width, H = vp.height, bw = b => b.x1 - b.x0, bh = b => b.y1 - b.y0, area = b => bw(b) * bh(b);
+  const union = list => list.reduce((u, b) => ({ x0: Math.min(u.x0, b.x0), y0: Math.min(u.y0, b.y0), x1: Math.max(u.x1, b.x1), y1: Math.max(u.y1, b.y1) }), { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity });
+  const near = (a, b, g) => a.x0 <= b.x1 + g && b.x0 <= a.x1 + g && a.y0 <= b.y1 + g && b.y0 <= a.y1 + g;
+  const cluster = (list, gap) => {
+    const par = list.map((_, i) => i), root = i => { while (par[i] !== i) i = par[i] = par[par[i]]; return i; };
+    const s = list.map((b, i) => i).sort((i, j) => list[i].x0 - list[j].x0);
+    for (let i = 0; i < s.length; i++) for (let j = i + 1; j < s.length && list[s[j]].x0 <= list[s[i]].x1 + gap; j++) if (near(list[s[i]], list[s[j]], gap)) par[root(s[j])] = root(s[i]);
+    const g = new Map(); list.forEach((b, i) => { const r = root(i); if (!g.has(r)) g.set(r, []); g.get(r).push(b); }); return [...g.values()];
+  };
+  const textIn = b => runs.filter(r => { const x = r.x + r.w / 2, y = r.y - r.fs * 0.3; return x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1; });
+  const wordy = b => { const t = textIn(b); return t.reduce((s, r) => s + r.s.trim().length, 0) > 400 || t.reduce((s, r) => s + r.w * r.fs, 0) > area(b) * 0.3; };
+  const withLabels = u => union([u, ...runs.filter(r => { const t = r.s.trim(), x = r.x + r.w / 2, y = r.y - r.fs * 0.3; return t && t.length <= 8 && x >= u.x0 - 22 && x <= u.x1 + 22 && y >= u.y0 - 14 && y <= u.y1 + 18; })
+    .map(r => ({ x0: r.x, y0: r.y - r.fs, x1: r.x + r.w, y1: r.y + r.fs * 0.25 }))]);
+  const small = paths.filter(p => area(p) < W * H * 0.5 && !(bw(p) > W * 0.8 && bh(p) < 3));
+  const found = masks.filter(b => bw(b) >= 14 && bh(b) >= 14);
+  /* barcodes and QR codes: many small dark filled modules packed closely */
+  const dark = c => parseInt(c.slice(0, 2), 16) + parseInt(c.slice(2, 4), 16) + parseInt(c.slice(4), 16) < 300;
+  for (const g of cluster(small.filter(p => p.filled && p.rect && dark(p.c) && Math.min(bw(p), bh(p)) <= 8 && Math.max(bw(p), bh(p)) <= 90), 7)) {
+    const u = union(g); if (g.length >= 20 && bw(u) >= 24 && bh(u) >= 24 && g.reduce((s, b) => s + area(b), 0) >= area(u) * 0.18) found.push(u);
+  }
+  /* charts and drawings with curves or slanted lines (a single rounded box has too few to count) */
+  for (const g of cluster(small, 8)) {
+    const u = union(g), art = g.reduce((s, b) => s + b.art, 0), slices = new Set(g.filter(b => b.filled && b.art).map(b => b.c)).size;
+    if ((art >= 8 || (art >= 4 && slices >= 2)) && bw(u) >= 30 && bh(u) >= 30 && area(u) <= W * H * 0.7 && !wordy(u)) found.push(withLabels(u));
+  }
+  /* plain bar charts: coloured bars of different heights standing on one baseline */
+  const bars = small.filter(p => p.filled && p.rect && bw(p) >= 4 && bh(p) >= 4).sort((a, b) => a.y1 - b.y1);
+  for (let i = 0, j; i < bars.length; i = j) {
+    for (j = i + 1; j < bars.length && bars[j].y1 - bars[i].y1 < 1.5; j++);
+    const g = bars.slice(i, j).sort((a, b) => a.x0 - b.x0), ws = g.map(bw), u = union(g);
+    if (g.length >= 3 && new Set(g.map(b => Math.round(bh(b) / 3))).size >= 3 && Math.max(...ws) < Math.min(...ws) * 1.6
+      && g.every((b, n) => !n || b.x0 - g[n - 1].x1 > 1) && g.filter(b => textIn(b).length).length < g.length / 2 && !wordy(u))
+      found.push(withLabels(union([u, ...small.filter(p => Math.min(bw(p), bh(p)) < 2 && near(p, u, 4) && Math.max(bw(p), bh(p)) < Math.max(bw(u), bh(u)) * 1.4)])));
+  }
+  let merged = found, n;
+  do { n = merged.length; merged = cluster(merged, 3).map(union); } while (merged.length < n);
+  /* graphics standing side by side, with no text between them, become one picture so that they stay side by side */
+  merged.sort((a, b) => a.x0 - b.x0);
+  for (let i = 0; i < merged.length; i++) for (let j = i + 1; j < merged.length; j++) {
+    const a = merged[i], b = merged[j], overlap = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0), gap = { x0: a.x1, y0: Math.min(a.y0, b.y0), x1: b.x0, y1: Math.max(a.y1, b.y1) };
+    if (overlap > Math.min(bh(a), bh(b)) * 0.5 && (gap.x1 <= gap.x0 || !textIn(gap).some(r => r.s.trim()))) { merged[i] = union([a, b]); merged.splice(j, 1); j = i; }
+  }
+  return merged.map(b => ({ x0: Math.max(0, b.x0 - 3), y0: Math.max(0, b.y0 - 3), x1: Math.min(W, b.x1 + 3), y1: Math.min(H, b.y1 + 3) })).filter(b => area(b) <= W * H * 0.8).slice(0, 20);
+}
+async function cropRegions(doc, n, vp, regions) {
+  const sc = Math.min(3, 3000 / Math.max(vp.width, vp.height)), r = await render(doc, n, sc), out = [];
+  for (const b of regions) {
+    const w = b.x1 - b.x0, hh = b.y1 - b.y0, c = h('canvas', { width: Math.max(1, Math.round(w * sc)), height: Math.max(1, Math.round(hh * sc)) });
+    c.getContext('2d').drawImage(r.canvas, b.x0 * sc, b.y0 * sc, w * sc, hh * sc, 0, 0, c.width, c.height);
+    out.push({ x: b.x0, y: b.y0, w, h: hh, png: await (await toBlob(c, 'image/png')).arrayBuffer(), pw: c.width, ph: c.height });
+  }
+  r.canvas.width = 0; return out;
+}
 async function layoutForPage(doc, n, mode, lang, label, lib, bytes) {
   const page = await doc.getPage(n), vp = page.getViewport({ scale: 1 });
   if (mode !== 'ocr') {
-    const { runs, imgs, shapes } = await pdfRuns(page, lib, vp, true, bytes);
+    let { runs, imgs, shapes } = await pdfRuns(page, lib, vp, true, bytes);
     const chars = runs.reduce((s, r) => s + r.s.trim().length, 0), dev = runs.filter(r => INDIC.test(r.s)), broken = dev.length > 8 && dev.filter(r => /[\uFFFD]/.test(r.s)).length > dev.length * 0.15;
     if (mode === 'text' || (chars >= 25 && !(mode === 'auto' && broken))) {
       try { const csc = Math.min(1.6, 2000 / Math.max(vp.width, vp.height)), rc = await render(doc, n, csc); colourRuns(runs, rc.canvas, csc); if (shapes) sampleFills(shapes.fills, rc.canvas, csc); rc.canvas.width = 0; } catch (e) { console.warn('colours skipped', e); }
+      try {
+        const regions = graphicRegions(await page.getOperatorList(), lib, vp, runs);
+        if (regions.length) {
+          const crops = await cropRegions(doc, n, vp, regions), inside = (x, y) => regions.some(b => x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1);
+          runs = runs.filter(r => !inside(r.x + r.w / 2, r.y - r.fs * 0.3));
+          imgs = [...imgs.filter(i => !inside(i.x + i.w / 2, i.y + i.h / 2)), ...crops];
+          if (shapes) shapes.fills = shapes.fills.filter(f => !inside(f.x + f.w / 2, f.y + f.h / 2));
+        }
+      } catch (e) { console.warn('graphics skipped', e); }
       return { pg: layoutPage(runs, imgs, vp.width, vp.height, shapes), ocr: false };
     }
   }
@@ -942,41 +1039,137 @@ async function layoutForPage(doc, n, mode, lang, label, lib, bytes) {
 const LANGS = [['eng', 'English'], ['hin+eng', 'Hindi + English'], ['hin', 'Hindi only']];
 const stopBtn = () => h('button', { type: 'button', className: 'mini', hidden: true, onclick: () => { stopFlag = true; say('Stopping after this page…'); } }, 'Stop');
 
+/* Server mode exists only when the site is built with "server_convert": true. */
+const SERVER_MODE = !!document.querySelector('meta[name="luumiya-server"]');
+const SERVER_MB = 20;
+const receipt = h('p', { className: 'receipt' });
+const setReceipt = server => { receipt.textContent = server
+  ? 'PRIVACY NOTICE · Server mode: your PDF is uploaded over HTTPS to our converter and its temporary file is deleted right after conversion.'
+  : 'PRIVACY RECEIPT · File uploads by this tool: none · Processing: this device · Check it yourself: open your browser’s Network tab while the tool runs and see that nothing is uploaded.'; };
+setReceipt(false);
+
+async function serverConvert(file, engine) {
+  say('Uploading and converting on the server…');
+  let r;
+  try { r = await fetch('/api/pdf-to-word?engine=' + encodeURIComponent(engine), { method: 'POST', headers: { 'content-type': 'application/pdf', 'x-upload-consent': 'yes' }, body: file }); }
+  catch { fail('Could not reach the server. Check your connection or use Browser mode.'); }
+  if (!r.ok || !(r.headers.get('content-type') || '').startsWith(DOCX_MIME)) fail((await r.json().catch(() => ({}))).error || 'Server conversion failed. Please use Browser mode.');
+  offer(await r.blob(), stem(file) + '.docx', DOCX_MIME);
+  say('Done. Converted on the server. Open the file in Word and proofread it.');
+}
+
 const ocrTools = {
+  /* Three screens: choose a file, set options, download the result. */
   'pdf-to-word'() {
-    let src; const info = h('p'), stop = stopBtn();
-    return [dropzone({ accept: 'application/pdf,.pdf', label: 'Choose a PDF (text or scanned)', onFiles: async ([f]) => { src = await openPdf(f); info.textContent = `${f.name}: ${src.doc.numPages} pages, ${size(f.size)}`; } }), info,
-      h('div', { className: 'row' }, field('Language of the document', select('lang', LANGS)),
-        field('How to read pages', select('mode', [['auto', 'Automatic: text pages directly, scanned pages with OCR'], ['ocr', 'Use OCR on every page'], ['text', 'Text only, skip OCR']])),
-        field('Pages (blank = all)', input('ranges', 'text')), field('Layout', select('pb', [['yes', 'Same page size and layout as the PDF'], ['no', 'Continuous text, easier to edit']]))),
-      action('Convert to Word', async () => {
-        if (!src) fail('Choose a PDF first.');
-        const n = src.doc.numPages, idx = val('ranges').trim() ? parseRanges(val('ranges'), n).flat() : Array.from({ length: n }, (_, i) => i);
-        if (idx.length > 300) fail('Please convert at most 300 pages at a time.');
-        const pages = [], confs = []; let ocrCount = 0; stop.hidden = false; const lib = await pdfjs();
-        try {
-          /* pages are read in parallel; Word layout of each page is independent of the others */
-          const lim = Math.max(2, Math.min(4, (navigator.hardwareConcurrency || 4) - 1)), mode = val('mode'), lang = val('lang'); let next = 0, done = 0, err = null;
-          const res = new Array(idx.length);
-          await Promise.all(Array.from({ length: Math.min(lim, idx.length) }, async () => {
-            while (!err) {
-              if (stopFlag) { err = new Error('Stopped. Nothing was saved.'); break; }
-              const k = next++; if (k >= idx.length) return;
-              try {
-                const r = await layoutForPage(src.doc, idx[k] + 1, mode, lang, `Page ${k + 1} of ${idx.length}`, lib, src.bytes);
-                if (r.ocr) { ocrCount++; if (ocrCount > 40) throw new Error('OCR is limited to 40 pages at a time in the browser. Choose a range such as 1-40.'); if (r.conf != null) confs.push(r.conf); }
-                res[k] = r.pg; done++; say(`Converted ${done} of ${idx.length} pages…`);
-              } catch (e) { err = err || e; }
-            }
-          }));
-          if (err) { stopFlag = false; throw err; }
-          pages.push(...res);
-        } finally { stop.hidden = true; stopFlag = false; }
-        if (!pages.some(p => p.blocks.length)) fail('No text was found. If the pages are scans, set "How to read pages" to OCR.');
-        offer(await buildLayoutDocx(pages, val('pb') === 'yes'), stem(src.file) + '.docx', DOCX_MIME);
-        const avg = confs.length ? ` OCR confidence averaged ${Math.round(confs.reduce((a, b) => a + b, 0) / confs.length)}%.` : '';
-        say(`Done. ${pages.length - ocrCount} page(s) read as text and ${ocrCount} with OCR.${avg} Open the file in Word and proofread it.`);
-      }), stop];
+    let src = null, hasScans = false;
+    const stop = stopBtn(), consent = h('input', { type: 'checkbox', id: 'consent' });
+    const root = h('div', { className: 'p2w' });
+    const bar = h('progress', { className: 'p2w-bar', hidden: true, max: 100, ariaLabel: 'Conversion progress' });
+
+    const drop = dropzone({ accept: 'application/pdf,.pdf', label: 'Select PDF file', onFiles: async ([f]) => {
+      src = null; consent.checked = false;
+      const opened = await openPdf(f), pagesN = opened.doc.numPages;
+      /* look at the first pages to suggest OCR only when it is needed */
+      let scanned = 0;
+      for (let n = 1; n <= Math.min(10, pagesN); n++) {
+        const tc = await (await opened.doc.getPage(n)).getTextContent();
+        if (tc.items.reduce((c, i) => c + (i.str || '').trim().length, 0) < 25) scanned++;
+      }
+      const first = await opened.doc.getPage(1), v = first.getViewport({ scale: 1 }), r = await render(opened.doc, 1, 320 / v.width);
+      r.canvas.setAttribute('aria-label', 'Preview of page 1'); r.canvas.setAttribute('role', 'img');
+      src = opened; hasScans = scanned > 0;
+      thumb.replaceChildren(r.canvas);
+      info.textContent = `${f.name}: ${pagesN} pages, ${size(f.size)}`;
+      note.hidden = !hasScans;
+      root.querySelector(`input[name="ocrmode"][value="${hasScans ? 'ocr' : 'text'}"]`).checked = true;
+      langField.hidden = !hasScans;
+      show('options');
+    } });
+    drop.querySelector('strong + span').textContent = SERVER_MODE ? 'or drop it here. In Browser mode it stays on your device.' : 'or drop it here. It stays on your device.';
+
+    const thumb = h('div', { className: 'p2w-thumb' }), info = h('p');
+    const remove = h('button', { type: 'button', className: 'mini', onclick: () => { src = null; out.replaceChildren(); say(''); show('start'); } }, 'Choose another file');
+
+    const radio = (value, title, text) => h('label', { className: 'p2w-choice' }, h('input', { type: 'radio', name: 'ocrmode', value, checked: value === 'text' }), h('span', {}, h('strong', {}, title), h('small', {}, text)));
+    const note = h('p', { className: 'p2w-note', hidden: true }, 'This PDF seems to contain scanned pages. OCR is selected so that their text can be read.');
+    const langField = field('Document language', select('lang', LANGS)); langField.hidden = true;
+    const choices = h('fieldset', { className: 'p2w-choices' }, h('legend', {}, 'Text recognition'),
+      radio('text', 'No OCR', 'For PDFs where you can select the text.'),
+      radio('ocr', 'OCR', 'For scanned pages and photos. Text pages are still read directly.'));
+    choices.addEventListener('change', () => { langField.hidden = choices.querySelector('input:checked').value !== 'ocr'; });
+
+    const advanced = h('details', {}, h('summary', {}, 'More options'),
+      field('Pages (blank = all)', input('ranges', 'text')),
+      field('Layout', select('pb', [['yes', 'Same page size and layout as the PDF'], ['no', 'Continuous text, easier to edit']])),
+      h('label', { className: 'p2w-check' }, h('input', { type: 'checkbox', id: 'forceocr' }), ' Run OCR on every page (if copied text looks wrong)'));
+    const browserOptions = h('div', {}, note, choices, langField, advanced);
+
+    const where = select('where', [['browser', 'Browser: no upload (default)'], ['server', 'Server: uploads the file']]);
+    const serverOptions = h('div', { hidden: true },
+      h('p', { className: 'p2w-note' }, h('strong', {}, 'Server mode uploads your PDF. '), 'It is sent over HTTPS to our converter and its temporary file is deleted right after conversion. Do not use it for identity, bank, medical or confidential documents. Up to 20 MB; no OCR; all pages are converted. ', h('a', { href: '/privacy-policy' }, 'Privacy policy')),
+      field('Server engine', select('engine', [['auto', 'Automatic'], ['pdf2docx', 'pdf2docx: flowing text and tables'], ['libreoffice', 'LibreOffice: positioned text boxes']])),
+      h('label', { className: 'p2w-check' }, consent, ' I agree to upload this file, and I have the right to convert it.'));
+    where.addEventListener('change', () => {
+      const server = where.value === 'server';
+      serverOptions.hidden = !server; browserOptions.hidden = server; consent.checked = false; setReceipt(server); say('');
+    });
+
+    const readInBrowser = async () => {
+      const n = src.doc.numPages, idx = val('ranges').trim() ? parseRanges(val('ranges'), n).flat() : Array.from({ length: n }, (_, i) => i);
+      if (idx.length > 300) fail('Please convert at most 300 pages at a time.');
+      const ocrChoice = root.querySelector('input[name="ocrmode"]:checked').value;
+      const mode = document.getElementById('forceocr').checked ? 'ocr' : ocrChoice === 'ocr' ? 'auto' : 'text';
+      const pages = [], confs = []; let ocrCount = 0; stop.hidden = false; bar.value = 0; const lib = await pdfjs();
+      try {
+        /* pages are read in parallel; Word layout of each page is independent of the others */
+        const lim = Math.max(2, Math.min(4, (navigator.hardwareConcurrency || 4) - 1)), lang = val('lang'); let next = 0, done = 0, err = null;
+        const res = new Array(idx.length);
+        await Promise.all(Array.from({ length: Math.min(lim, idx.length) }, async () => {
+          while (!err) {
+            if (stopFlag) { err = new Error('Stopped. Nothing was saved.'); break; }
+            const k = next++; if (k >= idx.length) return;
+            try {
+              const r = await layoutForPage(src.doc, idx[k] + 1, mode, lang, `Page ${k + 1} of ${idx.length}`, lib, src.bytes);
+              if (r.ocr) { ocrCount++; if (ocrCount > 40) throw new Error('OCR is limited to 40 pages at a time in the browser. Choose a range such as 1-40.'); if (r.conf != null) confs.push(r.conf); }
+              res[k] = r.pg; done++; bar.value = Math.round(done / idx.length * 100); say(`Converted ${done} of ${idx.length} pages…`);
+            } catch (e) { err = err || e; }
+          }
+        }));
+        if (err) { stopFlag = false; throw err; }
+        pages.push(...res);
+      } finally { stop.hidden = true; stopFlag = false; }
+      if (!pages.some(p => p.blocks.length)) fail('No text was found. If the pages are scans, choose OCR.');
+      offer(await buildLayoutDocx(pages, val('pb') === 'yes'), stem(src.file) + '.docx', DOCX_MIME);
+      const avg = confs.length ? ` OCR confidence averaged ${Math.round(confs.reduce((a, b) => a + b, 0) / confs.length)}%.` : '';
+      say(`Done. ${pages.length - ocrCount} page(s) read as text and ${ocrCount} with OCR.${avg} Open the file in Word and proofread it.`);
+    };
+
+    const convert = action('Convert to Word', async () => {
+      if (!src) fail('Choose a PDF first.');
+      const server = SERVER_MODE && val('where') === 'server';
+      if (server) {
+        if (!consent.checked) fail('Tick the box to agree to the upload, or switch to Browser mode.');
+        if (src.file.size > SERVER_MB * 1048576) fail(`Server mode accepts files up to ${SERVER_MB} MB. Use Browser mode for this file.`);
+      }
+      bar.hidden = false; bar.removeAttribute('value'); side.inert = true; remove.disabled = true;
+      try {
+        if (server) await serverConvert(src.file, val('engine')); else await readInBrowser();
+        show('result');
+      } finally { bar.hidden = true; side.inert = false; remove.disabled = false; }
+    });
+    convert.classList.add('p2w-go');
+
+    const side = h('div', { className: 'p2w-options' }, h('h2', {}, 'PDF to Word'), SERVER_MODE ? field('Conversion mode', where) : null, browserOptions, SERVER_MODE ? serverOptions : null);
+    const screens = {
+      start: h('div', {}, drop),
+      options: h('div', { className: 'p2w-work', hidden: true }, h('div', { className: 'p2w-file' }, thumb, info, remove), h('div', { className: 'p2w-side' }, side, convert, stop, bar)),
+      result: h('div', { className: 'p2w-result', hidden: true }, h('h2', {}, 'Your Word file is ready'),
+        h('button', { type: 'button', className: 'mini', onclick: () => { out.replaceChildren(); say(''); show('options'); } }, 'Change options'),
+        h('button', { type: 'button', className: 'mini', onclick: () => { src = null; out.replaceChildren(); say(''); show('start'); } }, 'Convert another PDF')),
+    };
+    function show(name) { for (const [k, el] of Object.entries(screens)) el.hidden = k !== name; }
+    root.append(...Object.values(screens));
+    return [root];
   },
 
   ocr() {
@@ -1619,5 +1812,4 @@ const tools = {
 
 Object.assign(tools, ocrTools);
 if (!window.PDFLib) say('A required script did not load. Please refresh the page.', true);
-app.replaceChildren(...tools[tool](), statusEl, out,
-  h('p', { className: 'receipt' }, 'PRIVACY RECEIPT · File uploads by this tool: none · Processing: this device · Check it yourself: open your browser’s Network tab while the tool runs and see that nothing is uploaded.'));
+app.replaceChildren(...tools[tool](), statusEl, out, receipt);

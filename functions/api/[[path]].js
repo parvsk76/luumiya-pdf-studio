@@ -1,5 +1,7 @@
 /* Accounts (email + Google), password reset, moderated reviews and the contact form.
-   Needs a Cloudflare D1 database bound as DB. PDF files never reach this API.
+   Needs a Cloudflare D1 database bound as DB (except /api/pdf-to-word).
+   The only route that ever receives a file is /api/pdf-to-word, the opt-in server mode of PDF to Word. It forwards the
+   PDF to the converter service (CONVERTER_URL + secret CONVERTER_TOKEN) and stores nothing. See converter/README.md.
    Optional env: GOOGLE_CLIENT_ID, RESEND_API_KEY + MAIL_FROM (free-tier email), CONTACT_TO, ADMIN_TOKEN. */
 const enc = new TextEncoder();
 const hex = buf => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
@@ -84,8 +86,42 @@ async function verifyGoogle(env, token) {
   return String(p.email).toLowerCase();
 }
 
+/* ----- opt-in PDF to Word server mode ----- */
+const MAX_PDF = 20 * 1024 * 1024;
+const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+async function pdfToWord(request, env, url) {
+  if (request.method !== 'POST') return err('Use POST.', 405);
+  if (request.headers.get('origin') !== url.origin) return err('Bad origin.', 403);
+  const target = String(env.CONVERTER_URL || '').replace(/\/+$/, '');
+  if (!env.CONVERTER_TOKEN || !/^(https:\/\/|http:\/\/(localhost|127\.0\.0\.1)[:/])/.test(target + '/')) return err('Server mode is not available. Please use Browser mode.', 503);
+  if (request.headers.get('x-upload-consent') !== 'yes') return err('Please agree to the upload first.');
+  if (!/^application\/pdf\b/i.test(request.headers.get('content-type') || '')) return err('Send a PDF file.', 415);
+  const tooBig = () => err('Server mode accepts files up to 20 MB.', 413);
+  if (Number(request.headers.get('content-length') || 0) > MAX_PDF) return tooBig();
+  const engine = url.searchParams.get('engine') || 'auto';
+  if (!['auto', 'pdf2docx', 'libreoffice'].includes(engine)) return err('Unknown engine.');
+  if (env.DB && await limited(env.DB, request, 'convert', 10, 3600)) return err('Server mode allows 10 conversions an hour. Try later or use Browser mode.', 429);
+  const data = await request.arrayBuffer();
+  if (data.byteLength > MAX_PDF) return tooBig();
+  if (new TextDecoder().decode(data.slice(0, 5)) !== '%PDF-') return err('Send a PDF file.', 415);
+  let r;
+  try {
+    r = await fetch(`${target}/convert?engine=${engine}`, { method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(200000),
+      headers: { authorization: 'Bearer ' + env.CONVERTER_TOKEN, 'content-type': 'application/pdf' }, body: data });
+  } catch {
+    return err('The converter did not respond. Please use Browser mode.', 502);
+  }
+  if (!r.ok || !String(r.headers.get('content-type')).startsWith(DOCX)) {
+    const message = [413, 415, 422, 429, 504].includes(r.status) ? (await r.json().catch(() => ({}))).error : '';
+    return err(message || 'The converter failed. Please use Browser mode.', message ? r.status : 502);
+  }
+  return new Response(r.body, { headers: { 'content-type': DOCX, 'content-disposition': 'attachment; filename="converted.docx"',
+    'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'x-engine': r.headers.get('x-engine') || engine } });
+}
+
 export async function onRequest({ request, env }) {
   const url = new URL(request.url), path = url.pathname.replace(/^\/api\//, ''), method = request.method;
+  if (path === 'pdf-to-word') return pdfToWord(request, env, url);
   const db = env.DB;
   if (!db) return err('Accounts and messages are not switched on yet.', 503);
   if (method !== 'GET') {

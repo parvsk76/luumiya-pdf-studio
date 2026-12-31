@@ -1,6 +1,6 @@
 # Luumiya – private PDF tools (luumiya.com)
 
-Static site. All file processing happens in the visitor's browser. Python standard library only; no npm install needed to build.
+Static site. File processing happens in the visitor's browser. The one optional exception is PDF to Word "Server mode" (off by default): see `converter/README.md`. Python standard library only; no npm install needed to build.
 
 ## 1. Git पर डालें
 इस folder के अंदर की सारी files (`.github` और `.gitignore` समेत) repo के root में रखें:
