@@ -26,6 +26,15 @@ if SERVER:
 ICON_VER = str(CFG.get("icon_version") or re.sub(r"[^A-Za-z0-9_-]", "", str(CFG.get("updated", "v4"))) or "v4")
 ICON_QS = f"?v={ICON_VER}"
 esc = lambda s: html.escape(str(s), quote=True)
+# Sign-in wording must match what the site really does (site.json: require_login_for_download).
+GATE = bool(CFG.get("require_login_for_download"))
+ACCOUNT_TEXT = {
+ "download_rule": "To download a result, you may be asked to sign in with a free account." if GATE else "Downloads do not currently require an account; signing in is optional.",
+ "faq_account": "You can open and use every tool without one. At the moment of download, the site may ask you to sign in with Google or with an email address and password. This is free, and it never uploads your document." if GATE else "No. You can use every tool and download the result without signing in. A free account, with Google or an email address and password, is optional and only syncs your saved settings and tool history. It never uploads your document.",
+ "about_principle": "A free account is asked for only when you download a finished file." if GATE else "A free account is optional.",
+ "about_account_title": "Why a free account for downloads?" if GATE else "Do you need an account?",
+ "about_account_text": "Every tool works without signing in. We ask for a free account only at the moment you download a result. This helps us keep automated abuse away, lets you keep your saved settings on every device, and gives the project a real, if modest, measure of how many people it helps. It does not change where your file lives: it is still created on your device, and we never receive it." if GATE else "No. Every tool works and every result downloads without signing in. A free account is there only for people who want their saved settings and tool history on more than one device. It does not change where your file lives: it is still created on your device, and we never receive it.",
+}
 BY_SLUG = {t["slug"]: t for t in TOOLS}
 CATS = [("all", "All tools"), ("organize", "Organize"), ("optimize", "Optimize"), ("convert", "Convert"), ("edit", "Edit &amp; mark"), ("business", "Business")]
 
@@ -149,8 +158,9 @@ def page(path, title, desc, body, *, scripts=(), schema=(), index=True, ads=Fals
     head.append('<meta name="luumiya-gate" content="%d">' % (1 if CFG.get("require_login_for_download") else 0))
     if CFG.get("google_client_id"):
         head.append(f'<meta name="luumiya-google" content="{esc(CFG["google_client_id"])}">')
-    if ADS and ads:
+    if ADS:  # the footer "Ad choices" button is on every page, so it must work on every page
         head.append('<script src="/js/consent.js"></script>')
+    if ADS and ads:
         head.append(f'<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client={esc(CFG["adsense_client"])}" crossorigin="anonymous"></script>')
     for s in schema:
         head.append('<script type="application/ld+json">' + json.dumps({"@context": "https://schema.org", **s}).replace("<", "\\u003c") + "</script>")
@@ -189,8 +199,9 @@ def page(path, title, desc, body, *, scripts=(), schema=(), index=True, ads=Fals
 
 HOME_FAQ = [
  ("Are my files uploaded to your server?", "No. Every PDF and image tool runs inside your browser, on your device. The file is never sent to Luumiya. You can confirm it in your browser's Network tab while a tool runs."),
- ("Is Luumiya really free?", "Yes. The tools and downloads are free, with no watermark. You can use every tool without an account; a free account (Google or email) is asked for only when you download a result. The site may show clearly labelled ads to pay for hosting, and ads never receive your files."),
- ("Why do I need to sign in to download?", "It keeps automated abuse away and lets you keep saved settings on every device. Signing in does not upload your file: the result is still created on your device. If sign-in is ever unavailable, downloads simply stay open."),
+ ("Is Luumiya really free?", "Yes. The tools and downloads are free, with no watermark. " + ("You can use every tool without an account; a free account (Google or email) is asked for only when you download a result." if GATE else "No account is needed to use a tool or to download the result.") + " The site may show clearly labelled ads to pay for hosting, and ads never receive your files."),
+ ("Why do I need to sign in to download?", "It keeps automated abuse away and lets you keep saved settings on every device. Signing in does not upload your file: the result is still created on your device. If sign-in is ever unavailable, downloads simply stay open.") if GATE else
+ ("Do I need an account?", "No. Every tool and download works without signing in. A free account is optional and only syncs your saved settings and tool history."),
  ("Can it convert a scanned PDF to Word?", "Yes. The PDF to Word tool reads normal text directly and uses OCR on scanned pages, in English, Hindi or both. OCR can misread characters, so proofread the result. Tables and images are not recreated."),
  ("Can I compress a PDF to 100 KB or 200 KB?", "Yes, within limits. Enter your size limit in KB and the tool looks for the clearest version that fits. Long, image-heavy files may not stay readable at very small sizes, so check the result."),
  ("Does it work on a phone?", "Yes. The tools work in current mobile browsers such as Chrome and Safari. For very large files, a laptop has more memory and is faster."),
@@ -276,7 +287,7 @@ def build():
 <li><strong>Proofread:</strong> no converter is exact. Compare the Word file with the PDF, especially numbers, names, tables and dates, and test any barcode or QR code before you use it.</li></ul>
 <p><a href="/privacy-policy">Privacy policy</a> · <a href="/disclaimer">Disclaimer</a></p></section>'''
         body = f"""{nav}<section class="tool-hero" style="{colors(t)}">{tile(t, "xl", True)}<div><h1>{esc(t["h1"])}</h1><p class="lead">{esc(t["intro"])}</p></div></section>
-<ul class="badges"><li>{"No upload in Browser mode" if upload else "Files stay on your device"}</li><li>Free, no watermark</li><li>Sign in only to download</li></ul>
+<ul class="badges"><li>{"No upload in Browser mode" if upload else "Files stay on your device"}</li><li>Free, no watermark</li><li>{"Sign in only to download" if GATE else "No sign-up needed"}</li></ul>
 <div class="tool" style="{colors(t)}"><div id="app" data-tool="{t["id"]}"><p>Loading the tool…</p></div><noscript><p>Please enable JavaScript to use this tool.</p></noscript></div>
 <p id="presets"></p>
 {notice}
@@ -317,8 +328,8 @@ def build():
 {markdown(g["body"])}</article>
 {ad()}
 <section class="block"><h2>Read next</h2>{guide_cards(related)}</section>"""
-        page("/blog/" + slug, g["title"] + " | Luumiya", g["desc"], body, ads=True, kind="guide",
-             schema=[{"@type": "BlogPosting", "headline": g["title"], "description": g["desc"], "datePublished": CFG["updated"], "dateModified": CFG["updated"], "image": BASE + f"/og.png{ICON_QS}",
+        page("/blog/" + slug, g["title"] + (" | Luumiya" if len(g["title"]) <= 55 else ""), g["desc"], body, ads=True, kind="guide",
+             schema=[{"@type": "BlogPosting", "headline": g["title"], "description": g["desc"], "dateModified": CFG["updated"], "image": BASE + f"/og.png{ICON_QS}",
                       "author": {"@type": "Person", "name": CFG["owner"]}, "publisher": {"@type": "Organization", "name": CFG["name"], "logo": {"@type": "ImageObject", "url": BASE + f"/icon-512.png{ICON_QS}"}},
                       "mainEntityOfPage": f"{BASE}/blog/{slug}"}, bc])
 
@@ -329,6 +340,8 @@ def build():
         desc = re.search(r"<!--desc: (.*?)-->", raw).group(1)
         body = re.sub(r"<!--.*?-->\n?", "", raw)
         body = body.replace("{network}", net_cards())
+        for k, v in ACCOUNT_TEXT.items():
+            body = body.replace("{" + k + "}", v)
         for k in ("owner", "email", "address", "updated"):
             body = body.replace("{" + k + "}", esc(CFG[k]))
         heads = re.findall(r"<h2>(.*?)</h2>", body)
@@ -345,12 +358,12 @@ def build():
     # ---------- html sitemap ----------
     sm = ("<h2>Tools</h2><ul class=\"sitemap-list\">" + "".join(f'<li><a href="/{t["slug"]}">{esc(t["name"])}</a></li>' for t in TOOLS) + "</ul>"
           "<h2>Guides</h2><ul class=\"sitemap-list\">" + "".join(f'<li><a href="/blog/{s}">{esc(g["title"])}</a></li>' for s, g in GUIDES.items()) + "</ul>"
-          "<h2>Company and policies</h2><ul class=\"sitemap-list\">" + "".join(f'<li><a href="{h}">{n}</a></li>' for h, n in [("/about", "About"), ("/contact", "Contact"), ("/privacy-policy", "Privacy Policy"), ("/terms", "Terms of Service"), ("/disclaimer", "Disclaimer"), ("/blog", "Guides home"), ("/", "Home")]) + "</ul>")
+          "<h2>Company and policies</h2><ul class=\"sitemap-list\">" + "".join(f'<li><a href="{h}">{n}</a></li>' for h, n in [("/about", "About"), ("/contact", "Contact"), ("/privacy-policy", "Privacy Policy"), ("/terms", "Terms of Service"), ("/disclaimer", "Disclaimer"), ("/faq", "FAQ"), ("/editorial-policy", "Editorial policy"), ("/blog", "Guides home"), ("/", "Home")]) + "</ul>")
     page("/sitemap", "Sitemap – All Luumiya Tools and Guides", "A list of every tool, guide and policy page on Luumiya.", f'<div class="prose"><h1>Sitemap</h1><p>Every page on Luumiya in one place.</p>{sm}</div>')
 
     # ---------- account / admin / 404 ----------
-    page("/account", "My Account – Sign in or Create Account", "Sign in with Google or email to download your results and sync saved settings.", """<div class="prose" id="account"><h1>My account</h1>
-<p>A free account lets you download the files you create and syncs your saved settings and tool history between devices. Your documents are never stored or uploaded.</p>
+    page("/account", "My Account – Sign in or Create Account", "Sign in with Google or email to sync your saved settings and tool history between devices.", """<div class="prose" id="account"><h1>My account</h1>
+<p>A free account syncs your saved settings and tool history between devices. Your documents are never stored or uploaded.</p>
 <div id="auth-slot"></div>
 <div id="profile" hidden><p>Signed in as <strong id="who"></strong></p><button type="button" class="btn alt" id="logout">Log out</button><button type="button" class="btn alt" id="delete">Delete account</button></div>
 <p id="acc-status" class="status" role="status"></p>
@@ -410,6 +423,8 @@ def build():
     g = "https://accounts.google.com/gsi/" if CFG.get("google_client_id") else ""
     if not ADS:  # AdSense loads from many domains, so the strict policy applies only while ads are off
         headers.insert(1, f"  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' {gc} https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline' {gs}; img-src 'self' data: blob: {gi}; font-src 'self' data:; connect-src 'self' {g} https://cloudflareinsights.com; frame-src {g or chr(39)+'none'+chr(39)}; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'")
+    else:  # safe with AdSense: these directives do not limit ad scripts, images or frames
+        headers.insert(1, "  Content-Security-Policy: object-src 'none'; base-uri 'self'; frame-ancestors 'none'")
     (DIST / "_headers").write_text("\n".join(headers) + "\n")
     if ADS:
         (DIST / "ads.txt").write_text(f"google.com, {CFG['adsense_client'].replace('ca-', '')}, DIRECT, f08c47fec0942fa0\n")

@@ -29,7 +29,7 @@ Registration depends on turnover limits and the type of supply, and the limits a
 3. Add the customer details and the invoice number and date.
 4. Add each line with a description, quantity and rate. Set the tax rate and choose CGST + SGST or IGST, and add a discount if you give one.
 5. Put the due date, payment details (bank, IFSC, UPI) and terms in the Notes box, and the HSN or SAC code in the item description if you need it.
-6. Preview, then download the PDF.
+6. Press Download PDF, then open the file and check it.
 All of this happens in your browser. The details you type are not sent to us. If you have an account, saved details may sync to your account, as described in the [privacy policy](/privacy-policy).
 
 ## Numbering and filing

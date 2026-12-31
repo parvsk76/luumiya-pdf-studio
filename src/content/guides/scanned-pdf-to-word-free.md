@@ -12,20 +12,20 @@ A **scanned PDF** is made by a scanner or a phone camera. Each page is a photogr
 A quick test tells you which you have. Open the PDF and try to select a sentence with your mouse or finger. If it highlights, it is text. If the whole page highlights as one block, or nothing happens, it is a scan.
 
 ## How the conversion works here
-The [PDF to Word](/pdf-to-word) tool looks at each page. If a page has real text, it reads that text directly, keeping paragraphs, larger headings and simple tab-separated rows. If a page has almost no text, it draws the page as an image and reads it with OCR. The result is built into a .docx file that opens in Microsoft Word, Google Docs and LibreOffice.
+The [PDF to Word](/pdf-to-word) tool looks at each page. If a page has real text, it reads that text directly together with its position, font and style. If a page has almost no text, it draws the page as an image and reads it with OCR. The result is built into a .docx file that opens in Microsoft Word, Google Docs and LibreOffice.
 
 The OCR engine is Tesseract, a well-known open-source project, and it is hosted on this site together with English and Hindi language data. No paid service is called, and your PDF is not uploaded. Everything happens in your browser, which is why the first scanned conversion takes a little longer while the engine loads.
 
 ## Step by step
 1. Open [PDF to Word](/pdf-to-word) and choose your file.
 2. Choose the language. Use English for English pages, Hindi + English for mixed pages, and Hindi only for pure Hindi.
-3. Keep the suggested OCR option. Under More options, turn on "Run OCR on every page" only if copied text looks like nonsense.
+3. Keep the suggested text recognition option (OCR is selected for scans). Under More options, turn on "Run OCR on every page" only if copied text looks like nonsense.
 4. If the file is long, type a page range such as 1-20.
 5. Press Convert to Word and wait. Each page is reported as it is processed. You can press Stop.
 6. Download the file, open it in Word and proofread.
 
 ## What to expect from the result
-The Word file is rebuilt from the position of every piece of text on the page. Page size, headings, font sizes, bold and italic, alignment, bullet lists, tables, two-column pages and pictures are carried over, so a normal letter, report or invoice looks like the PDF. Text colours, shapes, text laid over pictures and unusual fonts may differ, and a scanned table is only as good as the OCR can read it. For a brochure or a form with a complex design, treat the output as a draft to touch up. If you plan to rewrite most of the text, choose the continuous-text layout, which is easier to edit.
+The Word file is rebuilt from the position of every piece of text on the page. Page size, headings, font sizes, bold and italic, alignment, bullet lists, tables, two-column pages and pictures are carried over, so a normal letter, report or invoice looks like the PDF. Text colours, shapes, text laid over pictures and unusual fonts may differ, and a scanned table is only as good as the OCR can read it. For a brochure or a form with a complex design, treat the output as a draft to touch up. If you plan to rewrite most of the text, choose Easy editing or Continuous text under Word output.
 
 OCR accuracy depends on the scan. Sharp pages with dark, clear text give excellent results in English. Small print, faint photocopies, stamps over text and handwriting give errors. Hindi OCR works, but it is less accurate than English, especially with conjunct letters and small matras. The tool reports the average OCR confidence so that you know how much to doubt the output.
 

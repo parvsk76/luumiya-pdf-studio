@@ -36,7 +36,7 @@ Look at the smallest print: registration numbers, dates of birth, marks, the tex
 - Check whether the portal actually allows a larger file for this field.
 
 ## Photographs and signatures
-Many forms want these as JPG images with fixed pixel dimensions, not PDF. This site converts PDF pages to images with [PDF to Image](/pdf-to-image), but it does not resize an image to exact pixel dimensions or KB. Use your phone's image editor for that, and follow the form's instructions on background colour and ink.
+Many forms want these as JPG images with fixed pixel dimensions, not PDF. Use [Resize Image to KB](/resize-image) to set the width, height and maximum KB in your browser, and follow the form's instructions on background colour and ink. The guide on [resizing a photo and signature](/blog/resize-photo-signature-for-online-forms) walks through it step by step.
 
 ## Protect your documents
 Application documents carry your identity details. Many websites upload them to compress them. This tool does the work in your browser, so the file does not leave your device. On a shared computer at a cyber cafe, delete the downloaded files afterwards, empty the recycle bin and close the browser.

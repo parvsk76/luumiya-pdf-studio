@@ -37,7 +37,7 @@ Phone photos are large, so a ten page PDF can easily exceed an email or portal l
 Open the PDF and go through it page by page. Is every page present, upright and readable? Rotate or reorder with [Reorder Pages](/organize-pdf) if needed. To add the new pages to an existing document, use [Merge PDF](/merge-pdf).
 
 ## Searchable text
-The result contains pictures of text, not text itself. This site does not perform OCR, the process that recognises characters. If the recipient needs to search or copy text, use software with OCR, and proofread its output, especially numbers and names.
+The result contains pictures of text, not text itself, because Image to PDF does not add a text layer. If the recipient needs the words, read the pictures with the [OCR tool](/ocr) to get plain text, or convert the finished PDF with [PDF to Word](/pdf-to-word). Proofread the output, especially numbers and names.
 
 ## Privacy
 Photos of documents often include more than the document: location data inside the file, or other papers at the edge of the frame. This tool redraws each image before placing it in the PDF, which drops the camera metadata, but whatever is visible in the picture stays visible. Crop carefully and use [Redact PDF](/redact-pdf) for details that should not be shared. Your images are processed on your device and are not uploaded.

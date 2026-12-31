@@ -20,7 +20,7 @@ For a scanned PDF, there is no text at all, only a photograph of the page. The c
 ## Before you convert
 1. **Check if the PDF is a scan.** Try to select a word with your mouse. If you can, it contains real text. If the whole page is highlighted as one block, it is a picture.
 2. **Pick the language.** For Hindi or mixed Hindi and English pages, choose Hindi + English. The wrong language gives poor OCR.
-3. **Choose the layout.** "Same page size and layout as the PDF" is best when you need the document to look the same. "Continuous text" is better when you plan to rewrite most of it, because the text flows without the fixed page spacing.
+3. **Choose the Word output.** "Exact look" is best when the document must look the same as the PDF. "Easy editing" gives real Word tables and paragraphs. "Continuous text" is better when you plan to rewrite most of it.
 4. **Use a page range** for long files so that you can check the first pages before converting everything.
 
 ## Fixing the common problems
@@ -34,7 +34,7 @@ For a scanned PDF, there is no text at all, only a photograph of the page. The c
 
 **Something looks different from the PDF.** Text colours, shaded table cells, borders, lines and pictures are carried over. Gradients, round or slanted shapes and text that sits on top of a picture are not, so check those parts and fix them in Word.
 
-**A picture is missing.** Large background images that cover the whole page are left out on purpose, because they would hide the text. Small and medium pictures are kept.
+**A picture is missing.** In Easy editing mode, large background images that cover the whole page are left out on purpose, because they would hide the text. Small and medium pictures are kept.
 
 ## Scanned documents: how to get a better result
 OCR works best on sharp, straight, evenly lit pages. If you are scanning yourself, put the page flat, scan at 200 to 300 dpi in black and white or greyscale, and keep the edges visible. Our guide on [scanning documents with a phone](/blog/how-to-scan-documents-with-phone) lists the steps, and the [OCR tips for English and Hindi](/blog/ocr-tips-english-hindi-scans) explain what to do with poor quality scans.

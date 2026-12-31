@@ -25,7 +25,7 @@ The same detail often appears more than once, for instance in a header on every 
 1. Keep the original file somewhere safe.
 2. Open [Redact PDF](/redact-pdf) and choose a copy.
 3. Drag a box over each item. Make boxes slightly larger than the text.
-4. Move through all pages. Use Undo box if you make a mistake.
+4. Move through all pages. Use Undo if you make a mistake.
 5. Press Apply redaction and download the new file.
 
 ## Verify before you send

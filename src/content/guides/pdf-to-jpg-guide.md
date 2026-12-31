@@ -29,7 +29,7 @@ Higher DPI means larger files and more memory. Very large pages such as posters 
 One page downloads directly as an image. Several pages arrive in a ZIP file. The conversion is done by your browser, so statements and certificates are not uploaded.
 
 ## Meeting a size limit for a form
-If the image is larger than allowed, try a lower DPI first, then switch from PNG to JPG. This tool does not set an exact pixel size or KB value for images. For strict photo or signature rules, resize in your phone's image editor after converting.
+If the image is larger than allowed, try a lower DPI first, then switch from PNG to JPG. This tool does not set an exact pixel size or KB value for images. For strict photo or signature rules, convert the page first and then use [Resize Image to KB](/resize-image).
 
 ## Cropping and editing
 The image contains the whole page, including margins. Crop it in your gallery app. If private details must be hidden, redact the PDF first with [Redact PDF](/redact-pdf) and then convert. Scribbling over an image with a semi-transparent marker is a common mistake, because the text underneath can often be recovered by adjusting contrast.
