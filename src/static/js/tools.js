@@ -403,7 +403,8 @@ async function pdfRuns(page, lib, vp, extractImages, bytes) {
   for (const it of tc.items) {
     if (it.str === undefined || (!it.str.length)) continue;
     const t = it.transform, fs0 = Math.hypot(t[0], t[1]) || it.height || 10, [vx, vy] = vp.convertToViewportPoint(t[4], t[5]), f = finfo(it.fontName);
-    runs.push({ s: fixIndic(it.str.replace(/[\uF000-\uF0FF]/g, '\u2022').replace(/[\u0000-\u001F]+/g, ' ')), x: vx, y: vy, w: it.width > 0 ? it.width * vp.scale : it.str.length * fs0 * vp.scale * 0.5, fs: Math.max(4, Math.round(fs0 * vp.scale * 2) / 2), fam: f.fam, b: f.b, i: f.i });
+    const [ex, ey] = vp.convertToViewportPoint(t[4] + t[0], t[5] + t[1]);
+    runs.push({ rot: Math.abs(ey - vy) > 0.02 * Math.hypot(ex - vx, ey - vy) || ex < vx, s: fixIndic(it.str.replace(/[\uF000-\uF0FF]/g, '\u2022').replace(/[\u0000-\u001F]+/g, ' ')), x: vx, y: vy, w: it.width > 0 ? it.width * vp.scale : it.str.length * fs0 * vp.scale * 0.5, fs: Math.max(4, Math.round(fs0 * vp.scale * 2) / 2), fam: f.fam, b: f.b, i: f.i });
   }
   if (extractImages && ops) {
     const OPS = lib.OPS; let ctm = [1, 0, 0, 1, 0, 0]; const stack = [];
@@ -918,7 +919,7 @@ async function ocrRuns(canvas, scale, lang, label) {
   const med = pct(lines.map(l => l.bbox.y1 - l.bbox.y0), 0.5) || 20, runs = [];
   for (const l of lines) {
     const lh = l.bbox.y1 - l.bbox.y0, ratio = lh / med, fs = Math.max(5, Math.round((ratio > 0.8 && ratio < 1.3 ? 1 : ratio) * med * 1.0 / scale * 2) / 2);
-    for (const wd of l.words) { if (!wd.text.trim()) continue; const slope = l.baseline && l.baseline.has_baseline !== false ? (l.baseline.y1 - l.baseline.y0) / Math.max(1, l.baseline.x1 - l.baseline.x0) : 0, base = l.baseline && l.baseline.has_baseline !== false ? l.baseline.y0 + (wd.bbox.x0 - l.baseline.x0) * slope : l.bbox.y1 - 0.2 * lh; runs.push({ s: wd.text, x: wd.bbox.x0 / scale, y: base / scale, w: (wd.bbox.x1 - wd.bbox.x0) / scale, fs, fam: 'Arial', b: ratio > 1.25 && l.words.length < 14, i: false }); }
+    for (const wd of l.words) { if (!wd.text.trim()) continue; const slope = l.baseline && l.baseline.has_baseline !== false ? (l.baseline.y1 - l.baseline.y0) / Math.max(1, l.baseline.x1 - l.baseline.x0) : 0, base = l.baseline && l.baseline.has_baseline !== false ? l.baseline.y0 + (wd.bbox.x0 - l.baseline.x0) * slope : l.bbox.y1 - 0.2 * lh; runs.push({ k: wd.confidence, s: wd.text, x: wd.bbox.x0 / scale, y: base / scale, w: (wd.bbox.x1 - wd.bbox.x0) / scale, fs, fam: 'Arial', b: ratio > 1.25 && l.words.length < 14, i: false }); }
   }
   return { runs, conf: data.confidence };
 }
@@ -1036,6 +1037,135 @@ async function layoutForPage(doc, n, mode, lang, label, lib, bytes) {
   });
 }
 
+/* ---------- "Exact look" mode ----------
+   Everything that is not text stays in a picture behind the page, exactly as the PDF draws it.
+   The text is placed on top, line by line, in editable Word frames at its original position. */
+let paintChain = Promise.resolve();
+function paintPage(doc, n, scale, withText = true) {
+  const run = paintChain.then(async () => {
+    if (withText) return render(doc, n, scale);
+    const protos = [window.CanvasRenderingContext2D, window.OffscreenCanvasRenderingContext2D].filter(Boolean).map(c => c.prototype), saved = [];
+    for (const p of protos) for (const name of ['fillText', 'strokeText']) {
+      const original = p[name]; saved.push([p, name, original]);
+      /* rotated or mirrored text (watermarks, side labels) stays in the picture */
+      p[name] = function (...args) { const m = this.getTransform(); if (Math.abs(m.b) > Math.abs(m.a) * 0.02 || m.a < 0) return original.apply(this, args); };
+    }
+    try { return await render(doc, n, scale); } finally { for (const [p, name, original] of saved) p[name] = original; }
+  });
+  paintChain = run.catch(() => { });
+  return run;
+}
+/* paint over words that are part of a scanned picture, using the colour around each word, and remember the ink colour */
+function eraseRuns(canvas, runs, sc) {
+  const x = canvas.getContext('2d', { willReadFrequently: true });
+  for (const r of runs) {
+    const l = Math.max(0, Math.floor((r.x - 0.5) * sc)), t = Math.max(0, Math.floor((r.y - r.fs * 0.85) * sc)), w = Math.min(canvas.width - l, Math.ceil((r.w + 1) * sc)), hh = Math.min(canvas.height - t, Math.ceil(r.fs * 1.12 * sc));
+    if (w < 3 || hh < 3) continue;
+    const d = x.getImageData(l, t, w, hh).data, edge = [];
+    for (let i = 0; i < w; i++) edge.push(i * 4, ((hh - 1) * w + i) * 4);
+    for (let j = 0; j < hh; j++) edge.push(j * w * 4, (j * w + w - 1) * 4);
+    const bg = [0, 1, 2].map(c => edge.map(i => d[i + c]).sort((a, b) => a - b)[Math.floor(edge.length / 2)]), ink = [];
+    for (let i = 0; i < d.length; i += 4) { const far = Math.abs(d[i] - bg[0]) + Math.abs(d[i + 1] - bg[1]) + Math.abs(d[i + 2] - bg[2]); if (far > 150) ink.push([far, i]); }
+    ink.sort((a, b) => b[0] - a[0]);
+    const top = ink.slice(0, Math.ceil(ink.length * 0.15));
+    if (top.length) { const c = [0, 1, 2].map(j => top.reduce((s, q) => s + d[q[1] + j], 0) / top.length); r.c = c[0] + c[1] + c[2] < 90 ? undefined : hex2(...c); }
+    x.fillStyle = `rgb(${bg[0]},${bg[1]},${bg[2]})`; x.fillRect(l, t, w, hh);
+  }
+}
+/* OCR gives word boxes, not font sizes: choose one size per line that matches the width of its words */
+function fitSizes(runs) {
+  const ruler = h('canvas').getContext('2d'), lines = new Map();
+  for (const r of runs) { const key = Math.round(r.y / 3); if (!lines.has(key)) lines.set(key, []); lines.get(key).push(r); }
+  for (const line of lines.values()) {
+    const est = line.map(r => { ruler.font = `${r.b ? 'bold ' : ''}100px Arial, sans-serif`; return r.w * 100 / (ruler.measureText(r.s).width || 1); }).sort((a, b) => a - b)[Math.floor(line.length / 2)];
+    for (const r of line) r.fs = Math.round(Math.max(r.fs * 0.6, Math.min(r.fs * 1.1, est)) * 2) / 2;
+  }
+}
+function textSegments(runs) {
+  const list = runs.filter(r => !r.rot && r.s.length).sort((a, b) => a.y - b.y || a.x - b.x), rows = [];
+  for (const r of list) { const row = rows.at(-1); if (row && Math.abs(r.y - row.y) <= Math.max(1.2, r.fs * 0.2)) row.r.push(r); else rows.push({ y: r.y, r: [r] }); }
+  const segs = [];
+  for (const row of rows) {
+    let cur = null;
+    for (const r of row.r.sort((a, b) => a.x - b.x)) {
+      const gap = cur ? r.x - cur.end : 0;
+      if (cur && !r.s.trim() && r.w > r.fs) { cur = null; continue; }
+      if (cur && gap < r.fs * 0.9 && gap > -r.fs) {
+        const space = gap > r.fs * 0.15 && !/\s$/.test(cur.runs.at(-1).s) && !/^\s/.test(r.s);
+        cur.runs.push(space ? { ...r, s: ' ' + r.s } : r); cur.end = Math.max(cur.end, r.x + r.w); cur.fs = Math.max(cur.fs, r.fs);
+      } else if (r.s.trim()) { cur = { x: r.x, y: row.y, end: r.x + r.w, fs: r.fs, runs: [r] }; segs.push(cur); }
+    }
+  }
+  return segs;
+}
+async function exactPage(doc, n, mode, lang, label, lib, bytes) {
+  const page = await doc.getPage(n), vp = page.getViewport({ scale: 1 }), sc = Math.min(3, 2600 / Math.max(vp.width, vp.height));
+  let runs = [], scanned = mode === 'ocr', conf;
+  if (mode !== 'ocr') {
+    ({ runs } = await pdfRuns(page, lib, vp, false, bytes));
+    const chars = runs.reduce((s, r) => s + r.s.trim().length, 0), ops = await page.getOperatorList();
+    /* searchable scans carry invisible text over a picture: that picture must be cleaned like a scan */
+    const invisible = ops.fnArray.some((f, i) => f === lib.OPS.setTextRenderingMode && ops.argsArray[i][0] === 3);
+    if (mode === 'auto' && (chars < 25 || invisible)) scanned = true;
+  }
+  let canvas;
+  if (scanned) {
+    ({ canvas } = await paintPage(doc, n, sc));
+    await ocrOnce(async () => {
+      const r = await paintPage(doc, n, Math.min(4, 2400 / Math.max(vp.width, vp.height))), o = await ocrRuns(r.canvas, r.canvas.width / vp.width, lang, label); r.canvas.width = 0;
+      /* doubtful words and lone marks (stamps, signatures, box borders) stay in the picture untouched */
+      runs = o.runs.filter(w => (w.k == null || w.k >= (w.s.length > 2 ? 45 : 65)) && /[\p{L}\p{N}]/u.test(w.s)); conf = o.conf;
+      /* OCR can report the same letters twice: keep the longer word when two boxes cover each other */
+      runs = runs.filter((w, i) => !runs.some((v, j) => i !== j && Math.abs(v.y - w.y) < w.fs * 0.5 && Math.min(v.x + v.w, w.x + w.w) - Math.max(v.x, w.x) > w.w * 0.6 && (v.s.length > w.s.length || (v.s.length === w.s.length && j < i))));
+    });
+    eraseRuns(canvas, runs, sc); fitSizes(runs);
+  } else {
+    const full = await paintPage(doc, n, sc); colourRuns(runs, full.canvas, sc); full.canvas.width = 0;
+    ({ canvas } = await paintPage(doc, n, sc, false));
+  }
+  const px = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+  let blank = true; for (let i = 0; i < px.length; i += 4) if (px[i] < 250 || px[i + 1] < 250 || px[i + 2] < 250) { blank = false; break; }
+  let bg = null;
+  if (!blank) {
+    let blob = await toBlob(canvas, 'image/png'), ext = 'png';
+    if (blob.size > 900000) { blob = await toBlob(canvas, 'image/jpeg', 0.9); ext = 'jpeg'; }
+    bg = { ext, buf: await blob.arrayBuffer() };
+  }
+  canvas.width = 0;
+  return { pg: { W: vp.width, H: vp.height, bg, segs: textSegments(runs), blocks: [1] }, ocr: scanned, conf };
+}
+async function buildExactDocx(pages) {
+  const ruler = h('canvas').getContext('2d'), media = [];
+  const twip = v => Math.round(v * 20);
+  /* match the width of each piece of text to the PDF, even when Word uses a different font */
+  const fitted = r => {
+    ruler.font = `${r.i ? 'italic ' : ''}${r.b ? 'bold ' : ''}100px "${r.fam || 'Arial'}", sans-serif`;
+    const natural = ruler.measureText(r.s.trim()).width * r.fs / 100, k = natural > 0 && r.w > 0 ? Math.max(50, Math.min(200, Math.floor(r.w / natural * 100))) : 100;
+    return runXml(r).replace('<w:sz ', `<w:w w:val="${k}"/><w:sz `);
+  };
+  const body = pages.map((pg, i) => {
+    const frames = pg.segs.map(s => `<w:p><w:pPr><w:framePr w:w="${twip(s.end - s.x + s.fs * 3)}" w:h="${twip(s.fs * 1.2)}" w:hRule="exact" w:wrap="none" w:hAnchor="page" w:vAnchor="page" w:x="${Math.max(1, twip(s.x))}" w:y="${Math.max(1, twip(s.y - s.fs * 0.93))}"/><w:spacing w:before="0" w:after="0" w:line="${twip(s.fs * 1.15)}" w:lineRule="exact"/></w:pPr>${s.runs.map(fitted).join('')}</w:p>`).join('');
+    let pic = '';
+    if (pg.bg) {
+      const id = media.length + 1, name = `page${id}.${pg.bg.ext}`, cx = Math.round(pg.W * 12700), cy = Math.round(pg.H * 12700);
+      media.push({ rid: 'rIdP' + id, name, buf: pg.bg.buf });
+      pic = `<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="${id}" behindDoc="1" locked="1" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionH><wp:positionV relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionV><wp:extent cx="${cx}" cy="${cy}"/><wp:wrapNone/><wp:docPr id="${id}" name="Page ${id} graphics"/><wp:cNvGraphicFramePr/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="${id}" name="${name}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdP${id}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>`;
+    }
+    const sectPr = `<w:sectPr><w:pgSz w:w="${twip(pg.W)}" w:h="${twip(pg.H)}"${pg.W > pg.H ? ' w:orient="landscape"' : ''}/><w:pgMar w:top="0" w:right="0" w:bottom="0" w:left="0" w:header="0" w:footer="0" w:gutter="0"/></w:sectPr>`;
+    const last = i === pages.length - 1;
+    return `${frames}<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/>${last ? '' : sectPr}</w:pPr>${pic}</w:p>${last ? sectPr : ''}`;
+  }).join('');
+  const NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"';
+  const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>', REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships', zip = new JSZip();
+  zip.file('[Content_Types].xml', head + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="jpeg" ContentType="image/jpeg"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>');
+  zip.file('_rels/.rels', `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/officeDocument" Target="word/document.xml"/></Relationships>`);
+  zip.file('word/_rels/document.xml.rels', `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/styles" Target="styles.xml"/>${media.map(m => `<Relationship Id="${m.rid}" Type="${REL}/image" Target="media/${m.name}"/>`).join('')}</Relationships>`);
+  media.forEach(m => zip.file('word/media/' + m.name, m.buf));
+  zip.file('word/styles.xml', head + '<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:eastAsia="Arial" w:cs="Mangal"/><w:sz w:val="22"/><w:szCs w:val="22"/><w:lang w:val="en-IN" w:bidi="hi-IN"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style></w:styles>');
+  zip.file('word/document.xml', `${head}<w:document ${NS}><w:body>${body}</w:body></w:document>`);
+  return zip.generateAsync({ type: 'blob', mimeType: DOCX_MIME, compression: 'DEFLATE' });
+}
+
 const LANGS = [['eng', 'English'], ['hin+eng', 'Hindi + English'], ['hin', 'Hindi only']];
 const stopBtn = () => h('button', { type: 'button', className: 'mini', hidden: true, onclick: () => { stopFlag = true; say('Stopping after this page…'); } }, 'Stop');
 
@@ -1100,9 +1230,9 @@ const ocrTools = {
 
     const advanced = h('details', {}, h('summary', {}, 'More options'),
       field('Pages (blank = all)', input('ranges', 'text')),
-      field('Layout', select('pb', [['yes', 'Same page size and layout as the PDF'], ['no', 'Continuous text, easier to edit']])),
       h('label', { className: 'p2w-check' }, h('input', { type: 'checkbox', id: 'forceocr' }), ' Run OCR on every page (if copied text looks wrong)'));
-    const browserOptions = h('div', {}, note, choices, langField, advanced);
+    const outputField = field('Word output', select('pb', [['exact', 'Exact look: same page as the PDF'], ['yes', 'Easy editing: real tables and paragraphs'], ['no', 'Continuous text']]));
+    const browserOptions = h('div', {}, outputField, note, choices, langField, advanced);
 
     const where = select('where', [['browser', 'Browser: no upload (default)'], ['server', 'Server: uploads the file']]);
     const serverOptions = h('div', { hidden: true },
@@ -1119,6 +1249,7 @@ const ocrTools = {
       if (idx.length > 300) fail('Please convert at most 300 pages at a time.');
       const ocrChoice = root.querySelector('input[name="ocrmode"]:checked').value;
       const mode = document.getElementById('forceocr').checked ? 'ocr' : ocrChoice === 'ocr' ? 'auto' : 'text';
+      const layout = val('pb'), readPage = layout === 'exact' ? exactPage : layoutForPage;
       const pages = [], confs = []; let ocrCount = 0; stop.hidden = false; bar.value = 0; const lib = await pdfjs();
       try {
         /* pages are read in parallel; Word layout of each page is independent of the others */
@@ -1129,7 +1260,7 @@ const ocrTools = {
             if (stopFlag) { err = new Error('Stopped. Nothing was saved.'); break; }
             const k = next++; if (k >= idx.length) return;
             try {
-              const r = await layoutForPage(src.doc, idx[k] + 1, mode, lang, `Page ${k + 1} of ${idx.length}`, lib, src.bytes);
+              const r = await readPage(src.doc, idx[k] + 1, mode, lang, `Page ${k + 1} of ${idx.length}`, lib, src.bytes);
               if (r.ocr) { ocrCount++; if (ocrCount > 40) throw new Error('OCR is limited to 40 pages at a time in the browser. Choose a range such as 1-40.'); if (r.conf != null) confs.push(r.conf); }
               res[k] = r.pg; done++; bar.value = Math.round(done / idx.length * 100); say(`Converted ${done} of ${idx.length} pages…`);
             } catch (e) { err = err || e; }
@@ -1138,8 +1269,8 @@ const ocrTools = {
         if (err) { stopFlag = false; throw err; }
         pages.push(...res);
       } finally { stop.hidden = true; stopFlag = false; }
-      if (!pages.some(p => p.blocks.length)) fail('No text was found. If the pages are scans, choose OCR.');
-      offer(await buildLayoutDocx(pages, val('pb') === 'yes'), stem(src.file) + '.docx', DOCX_MIME);
+      if (layout !== 'exact' && !pages.some(p => p.blocks.length)) fail('No text was found. If the pages are scans, choose OCR.');
+      offer(await (layout === 'exact' ? buildExactDocx(pages) : buildLayoutDocx(pages, layout === 'yes')), stem(src.file) + '.docx', DOCX_MIME);
       const avg = confs.length ? ` OCR confidence averaged ${Math.round(confs.reduce((a, b) => a + b, 0) / confs.length)}%.` : '';
       say(`Done. ${pages.length - ocrCount} page(s) read as text and ${ocrCount} with OCR.${avg} Open the file in Word and proofread it.`);
     };

@@ -64,7 +64,7 @@ const b64u = b => Buffer.from(b).toString('base64url');
   });
   await step('word text pdf', async () => {
     await page.goto(B + '/pdf-to-word', { waitUntil: 'networkidle' }); await page.setInputFiles('.drop input', textPdf); await page.waitForSelector('text=1 page');
-    await page.getByRole('button', { name: 'Convert to Word', exact: true }).click(); await page.waitForSelector('#app a.btn', { timeout: 120000 });
+    await page.selectOption('#pb', 'yes'); await page.getByRole('button', { name: 'Convert to Word', exact: true }).click(); await page.waitForSelector('#app a.btn', { timeout: 120000 });
     const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#app a.btn')]); const f = path.join(tmp, 'o.docx'); await dl.saveAs(f);
     const t = execFileSync('python3', ['-c', 'import docx,sys;print("\\n".join(p.text for p in docx.Document(sys.argv[1]).paragraphs))', f]).toString();
     const xml = execFileSync('python3', ['-c', 'import zipfile,sys;print(zipfile.ZipFile(sys.argv[1]).read("word/document.xml").decode())', f]).toString();
@@ -75,7 +75,7 @@ const b64u = b => Buffer.from(b).toString('base64url');
     const pp = await browser.newPage(); await pp.setContent('<body style="font-family:Arial"><div style="background:#1a365d;color:#fff;padding:14px;font-size:20px">CERTIFICATE HEADER</div><table style="border-collapse:collapse;width:100%;margin-top:10px"><tr><td style="background:#eef3f8;border:1px solid #9bb;padding:6px"><b>Label</b></td><td style="border:1px solid #9bb;padding:6px">Value one</td></tr><tr><td style="background:#eef3f8;border:1px solid #9bb;padding:6px"><b>Other</b></td><td style="border:1px solid #9bb;padding:6px">Value two</td></tr></table><h3 style="color:#1a365d;border-bottom:2px solid #1a365d">Section heading</h3></body>');
     const cpdf = path.join(tmp, 'colour.pdf'); fs.writeFileSync(cpdf, await pp.pdf({ format: 'A4', printBackground: true })); await pp.close();
     await page.goto(B + '/pdf-to-word', { waitUntil: 'networkidle' }); await page.setInputFiles('.drop input', cpdf); await page.waitForSelector('text=1 page');
-    await page.getByRole('button', { name: 'Convert to Word', exact: true }).click(); await page.waitForSelector('#app a.btn', { timeout: 120000 });
+    await page.selectOption('#pb', 'yes'); await page.getByRole('button', { name: 'Convert to Word', exact: true }).click(); await page.waitForSelector('#app a.btn', { timeout: 120000 });
     const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#app a.btn')]); const f = path.join(tmp, 'c.docx'); await dl.saveAs(f);
     const xml = execFileSync('python3', ['-c', 'import zipfile,sys;print(zipfile.ZipFile(sys.argv[1]).read("word/document.xml").decode())', f]).toString();
     check('word keeps cell shading', /w:fill="1A365D"/i.test(xml) && /w:fill="EEF3F8"/i.test(xml), (xml.match(/w:fill="[0-9A-F]+"/gi) || []).slice(0, 4).join(','));
